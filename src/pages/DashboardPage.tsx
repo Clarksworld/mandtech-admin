@@ -13,16 +13,13 @@ interface DashboardPageProps {
 }
 
 export default function DashboardPage({ onNavigate }: DashboardPageProps) {
-  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [liveFeed, setLiveFeed] = useState<UnifiedLiveActivity[]>([]);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
 
   const loadData = useCallback(async () => {
     try {
       const isOnline = await checkBackendHealth();
-      setApiOnline(isOnline);
 
       if (isOnline) {
         const [statsData, feedData] = await Promise.all([
@@ -36,7 +33,6 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
       console.error('Failed to load dashboard data:', err);
     } finally {
       setLoading(false);
-      setRefreshing(false);
     }
   }, []);
 
@@ -50,7 +46,6 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
   }, [loadData]);
 
   const handleManualRefresh = () => {
-    setRefreshing(true);
     loadData();
   };
 
@@ -71,61 +66,7 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
 
   return (
     <div className="space-y-8 animate-fade-in pb-16 font-body-md">
-      {/* 1. Operations & Connection Status Banner */}
-      <section className="bg-surface-white border border-outline-variant rounded-xl p-6 flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-sm relative overflow-hidden">
-        <div className="absolute top-0 left-0 w-1.5 h-full bg-primary"></div>
-        <div className="flex items-center gap-4">
-          <div className="w-12 h-12 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center shrink-0">
-            <span className="material-symbols-outlined text-primary text-2xl" style={{ fontVariationSettings: "'FILL' 1" }}>
-              hub
-            </span>
-          </div>
-          <div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="font-label-bold text-primary uppercase text-xs tracking-wider">
-                Operations &amp; Dispatch Lead Portal
-              </span>
-              {apiOnline === true && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] bg-primary/15 text-primary-dark px-2.5 py-0.5 rounded-full font-bold border border-primary/30">
-                  <span className="w-2 h-2 rounded-full bg-primary animate-pulse"></span>
-                  REST API Connected • Live Sync
-                </span>
-              )}
-              {apiOnline === false && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] bg-amber-100 text-amber-800 px-2.5 py-0.5 rounded-full font-bold border border-amber-200">
-                  <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                  Connecting to API...
-                </span>
-              )}
-            </div>
-            <h2 className="font-headline-md text-xl md:text-2xl text-deep-charcoal font-black mt-1">
-              Active Inbound Pipeline &amp; Logistics Control
-            </h2>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <button
-            onClick={handleManualRefresh}
-            disabled={refreshing}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg border border-outline-variant bg-surface-container-low hover:bg-surface-container text-xs font-bold text-deep-charcoal transition-all cursor-pointer shadow-xs"
-            title="Refresh live data"
-          >
-            <span className={`material-symbols-outlined text-base ${refreshing ? 'animate-spin' : ''}`}>
-              sync
-            </span>
-            <span>{refreshing ? 'Refreshing...' : 'Sync Live'}</span>
-          </button>
-          <div className="text-right hidden sm:block">
-            <p className="text-secondary text-xs font-medium">
-              Active Yards: <span className="text-primary font-bold">PHC • Lagos • Abuja</span>
-            </p>
-            <p className="text-outline text-[11px]">Auto-refreshing every 30s</p>
-          </div>
-        </div>
-      </section>
-
-      {/* 2. Top Key Performance Metrics Grid (Real data from frontend) */}
+      {/* Key Performance Metrics Grid (Real data from frontend) */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         {/* Metric 1 - Total Inbound Leads */}
         <div
