@@ -1,4 +1,4 @@
-const API_BASE_URL = 'https://mandtech-backend-rho.vercel.app';
+export const API_BASE_URL = (import.meta.env.VITE_API_URL || 'https://mandtech-backend-rho.vercel.app').replace(/\/+$/, '');
 const TOKEN_KEY = 'mandtech_admin_token';
 
 export function getStoredToken(): string | null {

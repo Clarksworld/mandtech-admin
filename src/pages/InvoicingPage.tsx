@@ -13,6 +13,7 @@ import { updateLeasingRequestStatus } from '../services/leasingRequestsService';
 import { updateLubricantRequestStatus } from '../services/lubricantsRequestsService';
 import { ordersService } from '../services/ordersService';
 import { updateInquiryStatus } from '../services/enquiriesService';
+import { API_BASE_URL } from '../services/api';
 import { MandtechLogo } from '../components/Logo';
 import { BrandLogosFooter, DEFAULT_PARTNERS, type PartnerBrand } from '../components/BrandLogosFooter';
 import { numberToWordsNaira } from '../utils/numberToWords';
@@ -771,8 +772,7 @@ Our engineering desk is on standby to facilitate mobilization.
         : cleanPhone;
 
       // PDF URL for this invoice (served from backend)
-      const API_BASE = 'https://mandtech-backend-rho.vercel.app';
-      const pdfUrl = `${API_BASE}/api/admin/invoices/${res.data.id}/pdf`;
+      const pdfUrl = `${API_BASE_URL}/api/admin/invoices/${res.data.id}/pdf`;
 
       // Enrich WhatsApp message with PDF download link
       const whatsappTextWithPdf = `${whatsappText}\n\n📄 *Download Official PDF Quotation:*\n${pdfUrl}`;

@@ -5,6 +5,7 @@ import {
   sendInvoiceEmail,
   Invoice,
 } from '../services/invoicingService';
+import { API_BASE_URL } from '../services/api';
 import type { TabType } from '../components/Layout';
 
 interface ProposalsHistoryPageProps {
@@ -259,8 +260,7 @@ For technical clarifications or mobilization dispatch:
       ? cleanPhone
       : cleanPhone;
 
-    const API_BASE = 'https://mandtech-backend-rho.vercel.app';
-    const pdfUrl = `${API_BASE}/api/admin/invoices/${inv.id}/pdf`;
+    const pdfUrl = `${API_BASE_URL}/api/admin/invoices/${inv.id}/pdf`;
     const whatsappText = formatWhatsAppText(inv);
     const whatsappTextWithPdf = `${whatsappText}\n\n📄 *Download Official PDF Quotation:*\n${pdfUrl}`;
 
