@@ -139,13 +139,21 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
     }
   };
 
+  const isItemServicing = (item: OrderRecord['items'][number]) => {
+    const text = `${item.specSummary || ''} ${item.name || ''} ${item.title || ''}`.toLowerCase();
+    return text.includes('mandtech on-site servicing') || text.includes('mandtech servicing');
+  };
+
   const hasServicingRequest = (order: OrderRecord) =>
-    Boolean(
-      order.items?.some((item) => {
-        const text = `${item.specSummary || ''} ${item.name || ''} ${item.title || ''}`.toLowerCase();
-        return text.includes('mandtech on-site servicing') || text.includes('mandtech servicing');
-      })
-    );
+    Boolean(order.items?.some(isItemServicing));
+
+  const formatOrderItemName = (item: OrderRecord['items'][number]) => {
+    const baseName = item.name || item.title || 'Spare Part';
+    if (item.brand && !baseName.toUpperCase().includes(item.brand.toUpperCase())) {
+      return `${baseName} (${item.brand})`;
+    }
+    return baseName;
+  };
 
   const handleStartQuote = (order: OrderRecord) => {
     if (onPrepareQuotation) {
@@ -153,7 +161,7 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
         order.items && order.items.length > 0
           ? order.items.map((item, idx) => ({
               partNumber: item.id || `ITEM-${idx + 1}`,
-              productName: (item.name || item.title || 'Spare Part') + (item.brand ? ` (${item.brand})` : ''),
+              productName: formatOrderItemName(item),
               qty: item.quantity || 1,
               unitPrice: item.price || 0,
             }))
@@ -193,13 +201,18 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
         );
       }
 
+      const normalizedOrderId = order.id.toUpperCase();
+      const yourRef = normalizedOrderId.startsWith('ORD-')
+        ? normalizedOrderId
+        : `ORD-${order.id.slice(0, 8).toUpperCase()}`;
+
       onPrepareQuotation({
         companyName: order.company || order.customer_name,
         contactPerson: order.customer_name,
         contactNumber: order.phone,
         companyEmail: order.email,
         companyAddress: order.delivery_address || (order.fulfillment_hub ? `Hub: ${order.fulfillment_hub}` : ''),
-        yourRef: `ORD-${order.id.slice(0, 8).toUpperCase()}`,
+        yourRef,
         products,
         notes: order.notes || '',
         sourceRequestId: order.id,
@@ -698,10 +711,20 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
                   {selectedOrder.items?.map((item, idx) => (
                     <div
                       key={idx}
-                      className="flex justify-between items-center text-xs p-2.5 rounded-lg bg-surface-container/40 border border-outline-variant/60"
+                      className="flex justify-between items-center gap-2 text-xs p-2.5 rounded-lg bg-surface-container/40 border border-outline-variant/60"
                     >
-                      <span className="text-gray-900 font-bold">{item.name}</span>
-                      <span className="text-gray-500 font-medium">
+                      <div className="min-w-0">
+                        <span className="text-gray-900 font-bold block">
+                          {item.name || item.title || 'Spare Part'}
+                        </span>
+                        {isItemServicing(item) && (
+                          <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                            <span className="material-symbols-outlined text-[12px]">engineering</span>
+                            + Servicing Requested
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-gray-500 font-medium shrink-0">
                         {item.brand || item.category || 'Requisition Item'}
                       </span>
                     </div>
