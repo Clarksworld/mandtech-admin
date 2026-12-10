@@ -128,11 +128,12 @@ export interface CompressorRequestStats {
 
 export interface SparePartsRequest {
   id: string;
-  brand: "ATLAS COPCO" | "SULLAIR" | "INGERSOLL RAND" | "DENAIR";
+  brand: "ATLAS COPCO" | "SULLAIR" | "INGERSOLL RAND" | "DENAIR" | string;
   part_name: string;
   company_name: string;
   email: string;
   phone: string;
+  requires_servicing?: boolean;
   status: "new" | "contacted" | "quoted" | "closed";
   notes?: string | null;
   created_at: string;
@@ -145,6 +146,7 @@ export interface SparePartsRequestStats {
   contacted: number;
   quoted: number;
   closed: number;
+  servicing_requested?: number;
   brands: {
     atlas_copco: number;
     sullair: number;
@@ -224,7 +226,9 @@ export interface LubricantRequestStats {
 
 export interface OrderItem {
   id: string;
-  name: string;
+  name?: string;
+  title?: string;
+  specSummary?: string;
   category?: string;
   brand?: string;
   quantity?: number;
@@ -274,6 +278,7 @@ export interface InitialQuotationItem {
   productName: string;
   qty: number;
   unitPrice?: number;
+  isService?: boolean;
 }
 
 export interface InitialQuotationData {

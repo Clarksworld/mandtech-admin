@@ -14,6 +14,7 @@ export interface SparePartsRequestsResponse {
 export async function fetchSparePartsRequests(params: {
   status?: string;
   brand?: string;
+  requires_servicing?: string;
   search?: string;
   page?: number;
   limit?: number;
@@ -21,6 +22,9 @@ export async function fetchSparePartsRequests(params: {
   const query = new URLSearchParams();
   if (params.status && params.status !== "all") query.append("status", params.status);
   if (params.brand && params.brand !== "all") query.append("brand", params.brand);
+  if (params.requires_servicing && params.requires_servicing !== "all") {
+    query.append("requires_servicing", params.requires_servicing);
+  }
   if (params.search && params.search.trim()) query.append("search", params.search.trim());
   if (params.page) query.append("page", String(params.page));
   if (params.limit) query.append("limit", String(params.limit));

@@ -139,19 +139,21 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
     }
   };
 
+  const hasServicingRequest = (order: OrderRecord) =>
+    Boolean(
+      order.items?.some((item) => {
+        const text = `${item.specSummary || ''} ${item.name || ''} ${item.title || ''}`.toLowerCase();
+        return text.includes('mandtech on-site servicing') || text.includes('mandtech servicing');
+      })
+    );
+
   const handleStartQuote = (order: OrderRecord) => {
     if (onPrepareQuotation) {
-      onPrepareQuotation({
-        companyName: order.company || order.customer_name,
-        contactPerson: order.customer_name,
-        contactNumber: order.phone,
-        companyEmail: order.email,
-        companyAddress: order.delivery_address || (order.fulfillment_hub ? `Hub: ${order.fulfillment_hub}` : ''),
-        yourRef: `ORD-${order.id.slice(0, 8).toUpperCase()}`,
-        products: (order.items && order.items.length > 0)
+      const products =
+        order.items && order.items.length > 0
           ? order.items.map((item, idx) => ({
               partNumber: item.id || `ITEM-${idx + 1}`,
-              productName: item.name + (item.brand ? ` (${item.brand})` : ''),
+              productName: (item.name || item.title || 'Spare Part') + (item.brand ? ` (${item.brand})` : ''),
               qty: item.quantity || 1,
               unitPrice: item.price || 0,
             }))
@@ -162,7 +164,43 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
                 qty: 1,
                 unitPrice: order.subtotal || 0,
               },
-            ],
+            ];
+
+      if (hasServicingRequest(order)) {
+        const baseIdx = products.length;
+        products.push(
+          {
+            partNumber: String(baseIdx + 1),
+            productName: 'SERVICE CHARGE',
+            qty: 1,
+            unitPrice: 0,
+            isService: true,
+          } as any,
+          {
+            partNumber: String(baseIdx + 2),
+            productName: 'OUTSTATION (2 ENGINEERS 2 NIGHTS)',
+            qty: 1,
+            unitPrice: 0,
+            isService: true,
+          } as any,
+          {
+            partNumber: String(baseIdx + 3),
+            productName: 'LOGISTICS (To & From Office Lumpsum )',
+            qty: 1,
+            unitPrice: 0,
+            isService: true,
+          } as any
+        );
+      }
+
+      onPrepareQuotation({
+        companyName: order.company || order.customer_name,
+        contactPerson: order.customer_name,
+        contactNumber: order.phone,
+        companyEmail: order.email,
+        companyAddress: order.delivery_address || (order.fulfillment_hub ? `Hub: ${order.fulfillment_hub}` : ''),
+        yourRef: `ORD-${order.id.slice(0, 8).toUpperCase()}`,
+        products,
         notes: order.notes || '',
         sourceRequestId: order.id,
         sourceType: 'order',
@@ -417,8 +455,14 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
                           {order.items?.length || 0} Item(s)
                         </div>
                         <div className="text-gray-500 text-xs truncate max-w-xs mt-0.5">
-                          {order.items?.map((it) => it.name).join(', ') || 'No line items listed'}
+                          {order.items?.map((it) => it.name || it.title).filter(Boolean).join(', ') || 'No line items listed'}
                         </div>
+                        {hasServicingRequest(order) && (
+                          <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                            <span className="material-symbols-outlined text-[12px]">engineering</span>
+                            + Servicing Requested
+                          </span>
+                        )}
                       </td>
                       <td className="py-4 px-6">
                         <span

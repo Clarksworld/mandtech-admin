@@ -469,6 +469,7 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
               qty: p.qty || 1,
               unitPrice: p.unitPrice || 0,
               amount: (p.qty || 1) * (p.unitPrice || 0),
+              isService: Boolean(p.isService),
             }))
           );
         }

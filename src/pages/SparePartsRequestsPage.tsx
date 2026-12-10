@@ -22,6 +22,7 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
   // Filters
   const [statusFilter, setStatusFilter] = useState("all");
   const [brandFilter, setBrandFilter] = useState("all");
+  const [servicingFilter, setServicingFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
@@ -50,6 +51,7 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
       const res = await fetchSparePartsRequests({
         status: statusFilter,
         brand: brandFilter,
+        requires_servicing: servicingFilter,
         search: searchQuery,
         page,
         limit: 15,
@@ -63,7 +65,7 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
     } finally {
       setLoading(false);
     }
-  }, [statusFilter, brandFilter, searchQuery, page]);
+  }, [statusFilter, brandFilter, servicingFilter, searchQuery, page]);
 
   useEffect(() => {
     loadStats();
@@ -103,18 +105,47 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
         ? req.part_name.split(',').map((p) => p.trim()).filter(Boolean)
         : [req.part_name];
 
+      const products = parts.map((part, idx) => ({
+        partNumber: `${req.brand.slice(0, 3).toUpperCase()}-P${idx + 1}`,
+        productName: `${req.brand} Genuine Component: ${part}`,
+        qty: 1,
+        unitPrice: 0,
+      }));
+
+      if (req.requires_servicing) {
+        const baseIdx = products.length;
+        products.push(
+          {
+            partNumber: String(baseIdx + 1),
+            productName: 'SERVICE CHARGE',
+            qty: 1,
+            unitPrice: 0,
+            isService: true,
+          } as any,
+          {
+            partNumber: String(baseIdx + 2),
+            productName: 'OUTSTATION (2 ENGINEERS 2 NIGHTS)',
+            qty: 1,
+            unitPrice: 0,
+            isService: true,
+          } as any,
+          {
+            partNumber: String(baseIdx + 3),
+            productName: 'LOGISTICS (To & From Office Lumpsum )',
+            qty: 1,
+            unitPrice: 0,
+            isService: true,
+          } as any
+        );
+      }
+
       onPrepareQuotation({
         companyName: req.company_name,
         contactPerson: req.company_name,
         contactNumber: req.phone,
         companyEmail: req.email,
         yourRef: `SPR-${req.id.slice(0, 8).toUpperCase()}`,
-        products: parts.map((part, idx) => ({
-          partNumber: `${req.brand.slice(0, 3).toUpperCase()}-P${idx + 1}`,
-          productName: `${req.brand} Genuine Component: ${part}`,
-          qty: 1,
-          unitPrice: 0,
-        })),
+        products,
         notes: req.notes || '',
         sourceRequestId: req.id,
         sourceType: 'spare_parts',
@@ -302,6 +333,23 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
                 <option value="DENAIR">Denair</option>
               </select>
             </div>
+
+            {/* Servicing Scope Filter */}
+            <div className="flex items-center gap-1.5 bg-gray-50 border border-outline-variant rounded-lg px-2.5 py-1.5 text-sm">
+              <span className="text-xs font-bold text-gray-400 uppercase">Scope:</span>
+              <select
+                value={servicingFilter}
+                onChange={(e) => {
+                  setServicingFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="bg-transparent text-gray-800 font-medium focus:outline-none cursor-pointer"
+              >
+                <option value="all">All Requests ({stats?.total ?? 0})</option>
+                <option value="true">With Mandtech Servicing ({stats?.servicing_requested ?? 0})</option>
+                <option value="false">Parts Supply Only</option>
+              </select>
+            </div>
           </div>
 
           {/* Search */}
@@ -398,6 +446,12 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
                       <div className="font-bold text-gray-800 text-xs">
                         {req.part_name}
                       </div>
+                      {req.requires_servicing && (
+                        <span className="inline-flex items-center gap-1 mt-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                          <span className="material-symbols-outlined text-[12px]">engineering</span>
+                          + Servicing Requested
+                        </span>
+                      )}
                       {req.notes && (
                         <div className="text-[11px] text-gray-400 truncate max-w-xs mt-0.5">
                           {req.notes}
@@ -511,6 +565,17 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
                 <div className="flex justify-between">
                   <span className="text-xs text-gray-400 uppercase font-bold">Part Component:</span>
                   <span className="font-bold text-primary">{selectedRequest.part_name}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-xs text-gray-400 uppercase font-bold">Service Scope:</span>
+                  {selectedRequest.requires_servicing ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-bold bg-amber-100 text-amber-900 border border-amber-300">
+                      <span className="material-symbols-outlined text-[14px]">engineering</span>
+                      Parts + Mandtech On-Site Servicing
+                    </span>
+                  ) : (
+                    <span className="font-semibold text-gray-700">Supply Parts Only</span>
+                  )}
                 </div>
                 <div className="flex justify-between">
                   <span className="text-xs text-gray-400 uppercase font-bold">Company:</span>
