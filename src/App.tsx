@@ -12,6 +12,7 @@ import InventoryPage from './pages/InventoryPage';
 import InvoicingPage from './pages/InvoicingPage';
 import ProposalsHistoryPage from './pages/ProposalsHistoryPage';
 import CustomerDMSPage from './pages/CustomerDMSPage';
+import ServiceTrackingPage from './pages/ServiceTrackingPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
 import { isAuthenticated } from './services/authService';
@@ -28,6 +29,7 @@ const searchPlaceholders: Record<TabType, string> = {
   'leasing-requests': 'Search leasing requests by company, duration, hub, email…',
   'lubricant-requests': 'Search lubricant requests by company, fluid spec, volume, hub…',
   enquiries: 'Search enquiries by name, company, email…',
+  'service-tracking': 'Search service jobs by MT-ticket, company, engineer, ref…',
   leads: 'Search requests...',
   inventory: 'Quick find machinery...',
   invoicing: 'Search quotations, invoices, equipment, or clients...',
@@ -123,6 +125,8 @@ export default function App() {
         return <LubricantsRequestsPage onNavigate={handleTabChange} onPrepareQuotation={handlePrepareQuotation} />;
       case 'enquiries':
         return <EnquiriesPage searchQuery={searchQuery} onNavigate={handleTabChange} onPrepareQuotation={handlePrepareQuotation} />;
+      case 'service-tracking':
+        return <ServiceTrackingPage searchQuery={searchQuery} />;
       case 'leads':
         return <EnquiriesPage searchQuery={searchQuery} onNavigate={handleTabChange} onPrepareQuotation={handlePrepareQuotation} />;
       case 'inventory':

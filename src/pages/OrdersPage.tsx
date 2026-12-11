@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { ordersService } from '../services/ordersService';
 import { claimQuoteRequest, invoiceToInitialQuotationData, type ClaimConflictResult } from '../services/quoteClaimService';
+import { createServiceTicket } from '../services/ticketsService';
 import QuoteConflictModal from '../components/QuoteConflictModal';
 import type { OrderRecord, OrderStats, OrderStatus, InitialQuotationData } from '../services/types';
 import type { TabType } from '../components/Layout';
@@ -46,7 +47,7 @@ const STATUS_CONFIG: Record<
   },
 };
 
-export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation }: OrdersPageProps) {
+export default function OrdersPage({ onNavigate, onPrepareQuotation }: OrdersPageProps) {
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [stats, setStats] = useState<OrderStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -69,6 +70,7 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
   const [updating, setUpdating] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [startingServiceId, setStartingServiceId] = useState<string | null>(null);
   const [quoteConflict, setQuoteConflict] = useState<ClaimConflictResult | null>(null);
   const [forceClaiming, setForceClaiming] = useState(false);
 
@@ -257,6 +259,36 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
       alert(err.message || 'Failed to take over quotation lock.');
     } finally {
       setForceClaiming(false);
+    }
+  };
+
+  const handleStartServiceJob = async (order: OrderRecord) => {
+    setStartingServiceId(order.id);
+    try {
+      const itemsText = order.items?.map((i) => i.name || i.title).filter(Boolean).join(', ') || order.id;
+      const res = await createServiceTicket({
+        source_type: 'order',
+        source_id: order.id,
+        company_name: order.company || order.customer_name,
+        contact_name: order.customer_name,
+        email: order.email,
+        phone: order.phone,
+        site_address: order.delivery_address,
+        asset_serial_id: itemsText.slice(0, 95),
+        service_type: 'Parts Delivery & Mandtech On-Site Servicing',
+        description: `Yard Order ${order.id} includes Mandtech servicing for: ${itemsText}.${order.notes ? `\nNotes: ${order.notes}` : ''}`,
+        quoted_invoice_number: order.quoted_invoice_number || null,
+        requires_parts: true,
+      });
+      if (res?.data?.id) {
+        setOrders((prev) =>
+          prev.map((o) => (o.id === order.id ? { ...o, service_ticket_id: res.data.id } : o))
+        );
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to start service job.');
+    } finally {
+      setStartingServiceId(null);
     }
   };
 
@@ -528,6 +560,17 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
                             {order.quoted_invoice_number}
                           </div>
                         )}
+                        {order.service_ticket_id && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigate?.('service-tracking')}
+                            className="mt-1 text-[10px] font-mono font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-1.5 py-0.5 rounded w-fit flex items-center gap-1"
+                            title="Open Service Tracking Job"
+                          >
+                            <span className="material-symbols-outlined text-[11px]">engineering</span>
+                            {order.service_ticket_id}
+                          </button>
+                        )}
                         {order.assigned_name && (
                           <div className="mt-1 text-[10px] font-semibold text-gray-600 truncate max-w-[140px]" title={order.assigned_name}>
                             By {order.assigned_name.split('@')[0]}
@@ -546,6 +589,17 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
                         </div>
                       </td>
                       <td className="py-4 px-6 text-right whitespace-nowrap space-x-2">
+                        {hasServicingRequest(order) && !order.service_ticket_id && (
+                          <button
+                            onClick={() => handleStartServiceJob(order)}
+                            disabled={startingServiceId === order.id}
+                            className="px-3 py-1.5 rounded-lg bg-amber-600 text-white hover:bg-amber-700 text-xs font-bold transition-all inline-flex items-center gap-1 shadow-xs disabled:opacity-50"
+                            title="Create MT-xxxxxx Service Tracking Job"
+                          >
+                            <span className="material-symbols-outlined text-sm">engineering</span>
+                            <span>{startingServiceId === order.id ? 'Creating...' : 'Track Service'}</span>
+                          </button>
+                        )}
                         {onPrepareQuotation && (
                           <button
                             onClick={() => handleStartQuote(order)}

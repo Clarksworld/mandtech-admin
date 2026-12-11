@@ -7,6 +7,7 @@ import {
 } from "../services/sparePartsRequestsService";
 import { SparePartsRequest, SparePartsRequestStats, InitialQuotationData } from "../services/types";
 import { claimQuoteRequest, invoiceToInitialQuotationData, type ClaimConflictResult } from "../services/quoteClaimService";
+import { createServiceTicket } from "../services/ticketsService";
 import QuoteConflictModal from "../components/QuoteConflictModal";
 import type { TabType } from "../components/Layout";
 
@@ -15,7 +16,7 @@ interface SparePartsRequestsPageProps {
   onPrepareQuotation?: (data: InitialQuotationData) => void;
 }
 
-export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrepareQuotation }: SparePartsRequestsPageProps) {
+export default function SparePartsRequestsPage({ onNavigate, onPrepareQuotation }: SparePartsRequestsPageProps) {
   const [requests, setRequests] = useState<SparePartsRequest[]>([]);
   const [stats, setStats] = useState<SparePartsRequestStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -37,6 +38,7 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
   const [modalStatus, setModalStatus] = useState<string>("new");
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [startingServiceId, setStartingServiceId] = useState<string | null>(null);
   const [quoteConflict, setQuoteConflict] = useState<ClaimConflictResult | null>(null);
   const [forceClaiming, setForceClaiming] = useState(false);
 
@@ -189,6 +191,33 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
       alert(err.message || 'Failed to take over quotation lock.');
     } finally {
       setForceClaiming(false);
+    }
+  };
+
+  const handleStartServiceJob = async (req: SparePartsRequest) => {
+    setStartingServiceId(req.id);
+    try {
+      const res = await createServiceTicket({
+        source_type: 'spare_parts',
+        source_id: req.id,
+        company_name: req.company_name,
+        email: req.email,
+        phone: req.phone,
+        asset_serial_id: `${req.brand} — ${req.part_name}`.slice(0, 95),
+        service_type: 'Spare Parts Replacement & On-Site Servicing',
+        description: `Spare parts + Mandtech servicing for ${req.brand}: ${req.part_name}${req.notes ? `\nNotes: ${req.notes}` : ''}`,
+        quoted_invoice_number: req.quoted_invoice_number || null,
+        requires_parts: true,
+      });
+      if (res?.data?.id) {
+        setRequests((prev) =>
+          prev.map((r) => (r.id === req.id ? { ...r, service_ticket_id: res.data.id } : r))
+        );
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to create service job.');
+    } finally {
+      setStartingServiceId(null);
     }
   };
 
@@ -512,6 +541,17 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
                           {req.quoted_invoice_number}
                         </div>
                       )}
+                      {req.service_ticket_id && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigate?.('service-tracking')}
+                          className="mt-1 text-[10px] font-mono font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-1.5 py-0.5 rounded w-fit flex items-center gap-1"
+                          title="View & manage in Service Tracking"
+                        >
+                          <span className="material-symbols-outlined text-[11px]">engineering</span>
+                          {req.service_ticket_id}
+                        </button>
+                      )}
                       {req.assigned_name && (
                         <div className="mt-1 text-[10px] font-semibold text-gray-600 truncate max-w-[140px]" title={req.assigned_name}>
                           By {req.assigned_name.split('@')[0]}
@@ -522,6 +562,17 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
                     {/* Actions */}
                     <td className="py-3.5 px-4 text-right">
                       <div className="inline-flex items-center gap-1">
+                        {req.requires_servicing && !req.service_ticket_id && (
+                          <button
+                            onClick={() => handleStartServiceJob(req)}
+                            disabled={startingServiceId === req.id}
+                            className="px-2.5 py-1.5 bg-amber-600 text-white hover:bg-amber-700 font-bold text-xs rounded-lg transition-colors flex items-center gap-1 shadow-xs disabled:opacity-50"
+                            title="Create MT-xxxxxx Service Tracking Job"
+                          >
+                            <span className="material-symbols-outlined text-sm">engineering</span>
+                            <span>{startingServiceId === req.id ? 'Creating...' : 'Track Service'}</span>
+                          </button>
+                        )}
                         {onPrepareQuotation && (
                           <button
                             onClick={() => handleStartQuote(req)}

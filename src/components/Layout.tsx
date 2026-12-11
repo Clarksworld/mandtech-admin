@@ -3,7 +3,7 @@ import { getStoredUser, logoutAdmin } from '../services/authService';
 import { MandtechLogo } from './Logo';
 import NotificationSettingsModal from './NotificationSettingsModal';
 
-export type TabType = 'dashboard' | 'customer-dms' | 'orders' | 'compressor-requests' | 'spare-parts-requests' | 'leasing-requests' | 'lubricant-requests' | 'enquiries' | 'leads' | 'inventory' | 'invoicing' | 'proposals';
+export type TabType = 'dashboard' | 'customer-dms' | 'orders' | 'compressor-requests' | 'spare-parts-requests' | 'leasing-requests' | 'lubricant-requests' | 'enquiries' | 'service-tracking' | 'leads' | 'inventory' | 'invoicing' | 'proposals';
 
 interface LayoutProps {
   activeTab: TabType;
@@ -52,6 +52,7 @@ export default function Layout({
     { id: 'leasing-requests', label: 'Leasing & Rentals', icon: 'car_rental' },
     { id: 'lubricant-requests', label: 'Lubricants & Fluids', icon: 'water_drop' },
     { id: 'enquiries', label: 'Enquiries', icon: 'contact_support' },
+    { id: 'service-tracking', label: 'Service Tracking', icon: 'engineering' },
     { id: 'inventory', label: 'Inventory', icon: 'inventory_2' },
     { id: 'invoicing', label: 'Quotation Builder', icon: 'edit_document' },
     { id: 'proposals', label: 'Sent Proposals', icon: 'send_and_archive' },

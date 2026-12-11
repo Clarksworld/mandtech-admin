@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { fetchInquiries, fetchInquiryStats, updateInquiryStatus, assignInquiry, deleteInquiry } from '../services/enquiriesService';
 import { Inquiry, InquiryStats, InitialQuotationData } from '../services/types';
 import { claimQuoteRequest, invoiceToInitialQuotationData, type ClaimConflictResult } from '../services/quoteClaimService';
+import { createServiceTicket } from '../services/ticketsService';
 import QuoteConflictModal from '../components/QuoteConflictModal';
 import { getStoredUser } from '../services/authService';
 import type { TabType } from '../components/Layout';
@@ -78,7 +79,7 @@ interface EnquiriesPageProps {
   onPrepareQuotation?: (data: InitialQuotationData) => void;
 }
 
-export default function EnquiriesPage({ searchQuery: externalSearch, onNavigate: _onNavigate, onPrepareQuotation }: EnquiriesPageProps) {
+export default function EnquiriesPage({ searchQuery: externalSearch, onNavigate, onPrepareQuotation }: EnquiriesPageProps) {
   const [enquiries, setEnquiries] = useState<Inquiry[]>([]);
   const [stats, setStats] = useState<InquiryStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -95,6 +96,7 @@ export default function EnquiriesPage({ searchQuery: externalSearch, onNavigate:
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [startingServiceId, setStartingServiceId] = useState<string | null>(null);
   const [quoteConflict, setQuoteConflict] = useState<ClaimConflictResult | null>(null);
   const [forceClaiming, setForceClaiming] = useState(false);
 
@@ -262,6 +264,51 @@ export default function EnquiriesPage({ searchQuery: externalSearch, onNavigate:
       setActionError(err.message || 'Failed to take over quotation lock.');
     } finally {
       setForceClaiming(false);
+    }
+  };
+
+  const hasServicingIntent = (enq: Inquiry) => {
+    if (enq.requires_servicing) return true;
+    const interests = Array.isArray(enq.equipment_interests) ? enq.equipment_interests : [];
+    const txt = [...interests, enq.message || ''].join(' ').toLowerCase();
+    return (
+      txt.includes('servicing') ||
+      txt.includes('maintenance') ||
+      txt.includes('installation') ||
+      txt.includes('troubleshooting') ||
+      txt.includes('deputation')
+    );
+  };
+
+  const handleStartServiceJob = async (enq: Inquiry) => {
+    if (!enq.id) return;
+    setStartingServiceId(enq.id);
+    try {
+      const interests = Array.isArray(enq.equipment_interests) ? enq.equipment_interests : [];
+      const res = await createServiceTicket({
+        source_type: 'enquiry',
+        source_id: enq.id,
+        company_name: enq.company,
+        contact_name: enq.name,
+        email: enq.email,
+        phone: enq.phone || '',
+        asset_serial_id: (interests.slice(0, 2).join(', ') || 'Technical Service Enquiry').slice(0, 95),
+        service_type: 'Enquiry Service Dispatch & Field Support',
+        description: enq.message || interests.join(', '),
+        quoted_invoice_number: enq.quoted_invoice_number || null,
+        requires_parts: interests.some((i) => i.toLowerCase().includes('spare') || i.toLowerCase().includes('part')),
+      });
+      if (res?.data?.id) {
+        setEnquiries((prev) =>
+          prev.map((e) => (e.id === enq.id ? { ...e, service_ticket_id: res.data.id } : e))
+        );
+        setActionSuccess(`Service job ${res.data.id} linked to enquiry.`);
+        setTimeout(() => setActionSuccess(null), 4000);
+      }
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to start service job.');
+    } finally {
+      setStartingServiceId(null);
     }
   };
 
@@ -472,6 +519,20 @@ export default function EnquiriesPage({ searchQuery: externalSearch, onNavigate:
                             {enq.quoted_invoice_number}
                           </div>
                         )}
+                        {enq.service_ticket_id && (
+                          <button
+                            type="button"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              onNavigate?.('service-tracking');
+                            }}
+                            className="mt-1 text-[10px] font-mono font-bold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-1.5 py-0.5 rounded w-fit flex items-center gap-1"
+                            title="Open Service Tracking Job"
+                          >
+                            <span className="material-symbols-outlined text-[11px]">engineering</span>
+                            {enq.service_ticket_id}
+                          </button>
+                        )}
                       </td>
                       <td className="p-4">
                         <p className="text-xs text-on-surface">{formatDate(enq.created_at)}</p>
@@ -479,6 +540,17 @@ export default function EnquiriesPage({ searchQuery: externalSearch, onNavigate:
                       </td>
                       <td className="p-4 text-right" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-2">
+                          {enq.id && hasServicingIntent(enq) && !enq.service_ticket_id && (
+                            <button
+                              onClick={() => handleStartServiceJob(enq)}
+                              disabled={startingServiceId === enq.id}
+                              className="bg-amber-600 text-white hover:bg-amber-700 px-2.5 py-1 rounded text-xs font-bold transition-colors inline-flex items-center gap-1 shadow-xs disabled:opacity-50"
+                              title="Create MT-xxxxxx Service Tracking Job"
+                            >
+                              <span className="material-symbols-outlined text-sm">engineering</span>
+                              <span>{startingServiceId === enq.id ? 'Creating...' : 'Track Service'}</span>
+                            </button>
+                          )}
                           {onPrepareQuotation && (
                             <button
                               onClick={() => handleStartQuote(enq)}

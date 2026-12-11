@@ -50,11 +50,13 @@ export interface Inquiry {
   equipment_interests?: string[];
   newsletter_opt_in?: boolean;
   status?: 'new' | 'in_review' | 'responded' | 'closed';
+  requires_servicing?: boolean;
   assigned_to?: string | null;
   assigned_name?: string | null;
   assigned_at?: string | null;
   quoted_invoice_id?: string | null;
   quoted_invoice_number?: string | null;
+  service_ticket_id?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -73,15 +75,44 @@ export interface InquiryStats {
   };
 }
 
+export interface ServiceTicketLog {
+  time: string;
+  text: string;
+  created_at?: string;
+}
+
+export type ServiceTicketStatus =
+  | 'received'
+  | 'parts_staged'
+  | 'assigned'
+  | 'in_dispatch'
+  | 'on_site_servicing'
+  | 'testing_commissioning'
+  | 'completed'
+  | 'cancelled';
+
 export interface ServiceTicket {
-  id?: string;
+  id: string;
   asset_serial_id: string;
   service_type: string;
   description: string;
   urgency: 'Standard Route' | 'High Priority' | 'Emergency Site Breakdown';
-  authorize_dispatch: boolean;
-  status?: string;
+  status: ServiceTicketStatus;
+  assigned_engineer?: string | null;
+  eta?: string | null;
+  authorize_dispatch?: boolean;
+  source_type?: 'spare_parts' | 'order' | 'enquiry' | 'direct' | null;
+  source_id?: string | null;
+  company_name?: string | null;
+  contact_name?: string | null;
+  email?: string | null;
+  phone?: string | null;
+  site_address?: string | null;
+  quoted_invoice_number?: string | null;
+  requires_parts?: boolean;
+  logs?: ServiceTicketLog[];
   created_at?: string;
+  updated_at?: string;
 }
 
 export interface User {
@@ -149,6 +180,7 @@ export interface SparePartsRequest {
   assigned_at?: string | null;
   quoted_invoice_id?: string | null;
   quoted_invoice_number?: string | null;
+  service_ticket_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -287,6 +319,7 @@ export interface OrderRecord {
   assigned_at?: string | null;
   quoted_invoice_id?: string | null;
   quoted_invoice_number?: string | null;
+  service_ticket_id?: string | null;
   created_at: string;
   updated_at: string;
 }
