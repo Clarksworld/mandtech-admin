@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { ordersService } from '../services/ordersService';
+import { claimQuoteRequest, invoiceToInitialQuotationData, type ClaimConflictResult } from '../services/quoteClaimService';
+import QuoteConflictModal from '../components/QuoteConflictModal';
 import type { OrderRecord, OrderStats, OrderStatus, InitialQuotationData } from '../services/types';
 import type { TabType } from '../components/Layout';
 
@@ -66,6 +68,9 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
   const [internalNotes, setInternalNotes] = useState('');
   const [updating, setUpdating] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [quoteConflict, setQuoteConflict] = useState<ClaimConflictResult | null>(null);
+  const [forceClaiming, setForceClaiming] = useState(false);
 
   const loadStats = useCallback(async () => {
     try {
@@ -155,69 +160,103 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
     return baseName;
   };
 
-  const handleStartQuote = (order: OrderRecord) => {
-    if (onPrepareQuotation) {
-      const products =
-        order.items && order.items.length > 0
-          ? order.items.map((item, idx) => ({
-              partNumber: item.id || `ITEM-${idx + 1}`,
-              productName: formatOrderItemName(item),
-              qty: item.quantity || 1,
-              unitPrice: item.price || 0,
-            }))
-          : [
-              {
-                partNumber: 'YARD-REQUISITION',
-                productName: `Storefront Cart Order #${order.id.slice(0, 8).toUpperCase()}`,
-                qty: 1,
-                unitPrice: order.subtotal || 0,
-              },
-            ];
+  const handleStartQuote = async (order: OrderRecord) => {
+    if (!onPrepareQuotation) return;
+    const products =
+      order.items && order.items.length > 0
+        ? order.items.map((item, idx) => ({
+            partNumber: item.id || `ITEM-${idx + 1}`,
+            productName: formatOrderItemName(item),
+            qty: item.quantity || 1,
+            unitPrice: item.price || 0,
+          }))
+        : [
+            {
+              partNumber: 'YARD-REQUISITION',
+              productName: `Storefront Cart Order #${order.id.slice(0, 8).toUpperCase()}`,
+              qty: 1,
+              unitPrice: order.subtotal || 0,
+            },
+          ];
 
-      if (hasServicingRequest(order)) {
-        const baseIdx = products.length;
-        products.push(
-          {
-            partNumber: String(baseIdx + 1),
-            productName: 'SERVICE CHARGE',
-            qty: 1,
-            unitPrice: 0,
-            isService: true,
-          } as any,
-          {
-            partNumber: String(baseIdx + 2),
-            productName: 'OUTSTATION (2 ENGINEERS 2 NIGHTS)',
-            qty: 1,
-            unitPrice: 0,
-            isService: true,
-          } as any,
-          {
-            partNumber: String(baseIdx + 3),
-            productName: 'LOGISTICS (To & From Office Lumpsum )',
-            qty: 1,
-            unitPrice: 0,
-            isService: true,
-          } as any
-        );
+    if (hasServicingRequest(order)) {
+      const baseIdx = products.length;
+      products.push(
+        {
+          partNumber: String(baseIdx + 1),
+          productName: 'SERVICE CHARGE',
+          qty: 1,
+          unitPrice: 0,
+          isService: true,
+        } as any,
+        {
+          partNumber: String(baseIdx + 2),
+          productName: 'OUTSTATION (2 ENGINEERS 2 NIGHTS)',
+          qty: 1,
+          unitPrice: 0,
+          isService: true,
+        } as any,
+        {
+          partNumber: String(baseIdx + 3),
+          productName: 'LOGISTICS (To & From Office Lumpsum )',
+          qty: 1,
+          unitPrice: 0,
+          isService: true,
+        } as any
+      );
+    }
+
+    const normalizedOrderId = order.id.toUpperCase();
+    const yourRef = normalizedOrderId.startsWith('ORD-')
+      ? normalizedOrderId
+      : `ORD-${order.id.slice(0, 8).toUpperCase()}`;
+
+    const draft: InitialQuotationData = {
+      companyName: order.company || order.customer_name,
+      contactPerson: order.customer_name,
+      contactNumber: order.phone,
+      companyEmail: order.email,
+      companyAddress: order.delivery_address || (order.fulfillment_hub ? `Hub: ${order.fulfillment_hub}` : ''),
+      yourRef,
+      products,
+      notes: order.notes || '',
+      sourceRequestId: order.id,
+      sourceType: 'order',
+    };
+
+    setClaimingId(order.id);
+    try {
+      const claimRes = await claimQuoteRequest('order', order.id, draft);
+      if (claimRes.status === 'conflict') {
+        setQuoteConflict(claimRes);
+        return;
       }
+      if (claimRes.data) {
+        setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, ...claimRes.data } : o)));
+      }
+      onPrepareQuotation(draft);
+    } catch (err: any) {
+      alert(err.message || 'Unable to claim order for quotation.');
+    } finally {
+      setClaimingId(null);
+    }
+  };
 
-      const normalizedOrderId = order.id.toUpperCase();
-      const yourRef = normalizedOrderId.startsWith('ORD-')
-        ? normalizedOrderId
-        : `ORD-${order.id.slice(0, 8).toUpperCase()}`;
-
-      onPrepareQuotation({
-        companyName: order.company || order.customer_name,
-        contactPerson: order.customer_name,
-        contactNumber: order.phone,
-        companyEmail: order.email,
-        companyAddress: order.delivery_address || (order.fulfillment_hub ? `Hub: ${order.fulfillment_hub}` : ''),
-        yourRef,
-        products,
-        notes: order.notes || '',
-        sourceRequestId: order.id,
-        sourceType: 'order',
-      });
+  const handleForceClaim = async () => {
+    if (!quoteConflict || !onPrepareQuotation) return;
+    setForceClaiming(true);
+    try {
+      const res = await claimQuoteRequest('order', quoteConflict.recordId, quoteConflict.pendingDraft, true);
+      if (res.status === 'claimed') {
+        const draft = quoteConflict.pendingDraft;
+        setQuoteConflict(null);
+        loadOrders();
+        onPrepareQuotation(draft);
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to take over quotation lock.');
+    } finally {
+      setForceClaiming(false);
     }
   };
 
@@ -484,6 +523,16 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
                           <span className="material-symbols-outlined text-sm">{statusCfg.icon}</span>
                           {statusCfg.label}
                         </span>
+                        {order.quoted_invoice_number && (
+                          <div className="mt-1 text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded w-fit">
+                            {order.quoted_invoice_number}
+                          </div>
+                        )}
+                        {order.assigned_name && (
+                          <div className="mt-1 text-[10px] font-semibold text-gray-600 truncate max-w-[140px]" title={order.assigned_name}>
+                            By {order.assigned_name.split('@')[0]}
+                          </div>
+                        )}
                       </td>
                       <td className="py-4 px-6 text-xs">
                         <div className="font-semibold text-gray-800">
@@ -500,11 +549,12 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
                         {onPrepareQuotation && (
                           <button
                             onClick={() => handleStartQuote(order)}
-                            className="px-3 py-1.5 rounded-lg bg-primary text-white hover:bg-black text-xs font-bold transition-all inline-flex items-center gap-1.5 shadow-xs"
+                            disabled={claimingId === order.id}
+                            className="px-3 py-1.5 rounded-lg bg-primary text-white hover:bg-black text-xs font-bold transition-all inline-flex items-center gap-1.5 shadow-xs disabled:opacity-50"
                             title="Prepare official quotation for this order"
                           >
                             <span className="material-symbols-outlined text-sm">request_quote</span>
-                            <span>Quote</span>
+                            <span>{claimingId === order.id ? 'Checking...' : order.quoted_invoice_number ? 'Quote*' : 'Quote'}</span>
                           </button>
                         )}
                         <button
@@ -770,6 +820,18 @@ export default function OrdersPage({ onNavigate: _onNavigate, onPrepareQuotation
           </div>
         </div>
       )}
+
+      <QuoteConflictModal
+        conflict={quoteConflict}
+        busy={forceClaiming}
+        onOpenExisting={(inv) => {
+          const fallbackId = quoteConflict?.recordId;
+          setQuoteConflict(null);
+          onPrepareQuotation?.(invoiceToInitialQuotationData(inv, 'order', fallbackId));
+        }}
+        onForceProceed={handleForceClaim}
+        onCancel={() => setQuoteConflict(null)}
+      />
     </div>
   );
 }

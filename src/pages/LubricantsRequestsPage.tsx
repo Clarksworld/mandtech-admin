@@ -6,6 +6,8 @@ import {
   deleteLubricantRequest,
 } from '../services/lubricantsRequestsService';
 import { LubricantRequest, LubricantRequestStats, InitialQuotationData } from '../services/types';
+import { claimQuoteRequest, invoiceToInitialQuotationData, type ClaimConflictResult } from '../services/quoteClaimService';
+import QuoteConflictModal from '../components/QuoteConflictModal';
 import type { TabType } from '../components/Layout';
 
 interface LubricantsRequestsPageProps {
@@ -33,6 +35,9 @@ export default function LubricantsRequestsPage({ onNavigate: _onNavigate, onPrep
   const [editNotes, setEditNotes] = useState('');
   const [modalStatus, setModalStatus] = useState<string>('new');
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [quoteConflict, setQuoteConflict] = useState<ClaimConflictResult | null>(null);
+  const [forceClaiming, setForceClaiming] = useState(false);
 
   const loadStats = useCallback(async () => {
     try {
@@ -93,27 +98,61 @@ export default function LubricantsRequestsPage({ onNavigate: _onNavigate, onPrep
     }
   };
 
-  const handleStartQuote = (req: LubricantRequest) => {
-    if (onPrepareQuotation) {
-      onPrepareQuotation({
-        companyName: req.company_name,
-        contactPerson: req.company_name,
-        contactNumber: req.phone,
-        companyEmail: req.email,
-        companyAddress: req.hub ? `Fulfillment Hub: ${req.hub}` : '',
-        yourRef: `LUB-${req.id.slice(0, 8).toUpperCase()}`,
-        products: [
-          {
-            partNumber: `${req.brand.slice(0, 3).toUpperCase()}-FLUID`,
-            productName: `${req.brand} ${req.fluid_type} (${req.volume || 'Standard Pail/Drum'})`,
-            qty: 1,
-            unitPrice: 0,
-          },
-        ],
-        notes: req.notes || '',
-        sourceRequestId: req.id,
-        sourceType: 'lubricants',
-      });
+  const handleStartQuote = async (req: LubricantRequest) => {
+    if (!onPrepareQuotation) return;
+    const draft: InitialQuotationData = {
+      companyName: req.company_name,
+      contactPerson: req.company_name,
+      contactNumber: req.phone,
+      companyEmail: req.email,
+      companyAddress: req.hub ? `Fulfillment Hub: ${req.hub}` : '',
+      yourRef: `LUB-${req.id.slice(0, 8).toUpperCase()}`,
+      products: [
+        {
+          partNumber: `${req.brand.slice(0, 3).toUpperCase()}-FLUID`,
+          productName: `${req.brand} ${req.fluid_type} (${req.volume || 'Standard Pail/Drum'})`,
+          qty: 1,
+          unitPrice: 0,
+        },
+      ],
+      notes: req.notes || '',
+      sourceRequestId: req.id,
+      sourceType: 'lubricants',
+    };
+
+    setClaimingId(req.id);
+    try {
+      const claimRes = await claimQuoteRequest('lubricants', req.id, draft);
+      if (claimRes.status === 'conflict') {
+        setQuoteConflict(claimRes);
+        return;
+      }
+      if (claimRes.data) {
+        setRequests((prev) => prev.map((r) => (r.id === req.id ? { ...r, ...claimRes.data } : r)));
+      }
+      onPrepareQuotation(draft);
+    } catch (err: any) {
+      alert(err.message || 'Unable to claim request for quotation.');
+    } finally {
+      setClaimingId(null);
+    }
+  };
+
+  const handleForceClaim = async () => {
+    if (!quoteConflict || !onPrepareQuotation) return;
+    setForceClaiming(true);
+    try {
+      const res = await claimQuoteRequest('lubricants', quoteConflict.recordId, quoteConflict.pendingDraft, true);
+      if (res.status === 'claimed') {
+        const draft = quoteConflict.pendingDraft;
+        setQuoteConflict(null);
+        loadRequests();
+        onPrepareQuotation(draft);
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to take over quotation lock.');
+    } finally {
+      setForceClaiming(false);
     }
   };
 
@@ -380,6 +419,16 @@ export default function LubricantsRequestsPage({ onNavigate: _onNavigate, onPrep
                       <span className={`inline-block px-2.5 py-1 rounded-full text-xs font-bold border ${getStatusBadge(req.status)}`}>
                         {req.status.toUpperCase()}
                       </span>
+                      {req.quoted_invoice_number && (
+                        <div className="mt-1 text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded w-fit">
+                          {req.quoted_invoice_number}
+                        </div>
+                      )}
+                      {req.assigned_name && (
+                        <div className="mt-1 text-[10px] font-semibold text-gray-600 truncate max-w-[140px]" title={req.assigned_name}>
+                          By {req.assigned_name.split('@')[0]}
+                        </div>
+                      )}
                     </td>
 
                     {/* Actions */}
@@ -387,11 +436,12 @@ export default function LubricantsRequestsPage({ onNavigate: _onNavigate, onPrep
                       {onPrepareQuotation && (
                         <button
                           onClick={() => handleStartQuote(req)}
-                          className="px-2.5 py-1 bg-primary text-white hover:bg-black text-xs font-bold rounded transition-colors inline-flex items-center gap-1 shadow-xs"
+                          disabled={claimingId === req.id}
+                          className="px-2.5 py-1 bg-primary text-white hover:bg-black text-xs font-bold rounded transition-colors inline-flex items-center gap-1 shadow-xs disabled:opacity-50"
                           title="Prepare official quotation for this lubricant request"
                         >
                           <span className="material-symbols-outlined text-sm">request_quote</span>
-                          <span>Quote</span>
+                          <span>{claimingId === req.id ? 'Checking...' : req.quoted_invoice_number ? 'Quote*' : 'Quote'}</span>
                         </button>
                       )}
                       <button
@@ -612,6 +662,18 @@ export default function LubricantsRequestsPage({ onNavigate: _onNavigate, onPrep
           </div>
         </div>
       )}
+
+      <QuoteConflictModal
+        conflict={quoteConflict}
+        busy={forceClaiming}
+        onOpenExisting={(inv) => {
+          const fallbackId = quoteConflict?.recordId;
+          setQuoteConflict(null);
+          onPrepareQuotation?.(invoiceToInitialQuotationData(inv, 'lubricants', fallbackId));
+        }}
+        onForceProceed={handleForceClaim}
+        onCancel={() => setQuoteConflict(null)}
+      />
     </div>
   );
 }

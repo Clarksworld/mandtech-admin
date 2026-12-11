@@ -6,6 +6,8 @@ import {
   deleteSparePartsRequest,
 } from "../services/sparePartsRequestsService";
 import { SparePartsRequest, SparePartsRequestStats, InitialQuotationData } from "../services/types";
+import { claimQuoteRequest, invoiceToInitialQuotationData, type ClaimConflictResult } from "../services/quoteClaimService";
+import QuoteConflictModal from "../components/QuoteConflictModal";
 import type { TabType } from "../components/Layout";
 
 interface SparePartsRequestsPageProps {
@@ -34,6 +36,9 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
   const [editNotes, setEditNotes] = useState("");
   const [modalStatus, setModalStatus] = useState<string>("new");
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [quoteConflict, setQuoteConflict] = useState<ClaimConflictResult | null>(null);
+  const [forceClaiming, setForceClaiming] = useState(false);
 
   const loadStats = useCallback(async () => {
     try {
@@ -99,57 +104,91 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
     }
   };
 
-  const handleStartQuote = (req: SparePartsRequest) => {
-    if (onPrepareQuotation) {
-      const parts = req.part_name && req.part_name.includes(',')
-        ? req.part_name.split(',').map((p) => p.trim()).filter(Boolean)
-        : [req.part_name];
+  const handleStartQuote = async (req: SparePartsRequest) => {
+    if (!onPrepareQuotation) return;
+    const parts = req.part_name && req.part_name.includes(',')
+      ? req.part_name.split(',').map((p) => p.trim()).filter(Boolean)
+      : [req.part_name];
 
-      const products = parts.map((part, idx) => ({
-        partNumber: `${req.brand.slice(0, 3).toUpperCase()}-P${idx + 1}`,
-        productName: `${req.brand} Genuine Component: ${part}`,
-        qty: 1,
-        unitPrice: 0,
-      }));
+    const products = parts.map((part, idx) => ({
+      partNumber: `${req.brand.slice(0, 3).toUpperCase()}-P${idx + 1}`,
+      productName: `${req.brand} Genuine Component: ${part}`,
+      qty: 1,
+      unitPrice: 0,
+    }));
 
-      if (req.requires_servicing) {
-        const baseIdx = products.length;
-        products.push(
-          {
-            partNumber: String(baseIdx + 1),
-            productName: 'SERVICE CHARGE',
-            qty: 1,
-            unitPrice: 0,
-            isService: true,
-          } as any,
-          {
-            partNumber: String(baseIdx + 2),
-            productName: 'OUTSTATION (2 ENGINEERS 2 NIGHTS)',
-            qty: 1,
-            unitPrice: 0,
-            isService: true,
-          } as any,
-          {
-            partNumber: String(baseIdx + 3),
-            productName: 'LOGISTICS (To & From Office Lumpsum )',
-            qty: 1,
-            unitPrice: 0,
-            isService: true,
-          } as any
-        );
+    if (req.requires_servicing) {
+      const baseIdx = products.length;
+      products.push(
+        {
+          partNumber: String(baseIdx + 1),
+          productName: 'SERVICE CHARGE',
+          qty: 1,
+          unitPrice: 0,
+          isService: true,
+        } as any,
+        {
+          partNumber: String(baseIdx + 2),
+          productName: 'OUTSTATION (2 ENGINEERS 2 NIGHTS)',
+          qty: 1,
+          unitPrice: 0,
+          isService: true,
+        } as any,
+        {
+          partNumber: String(baseIdx + 3),
+          productName: 'LOGISTICS (To & From Office Lumpsum )',
+          qty: 1,
+          unitPrice: 0,
+          isService: true,
+        } as any
+      );
+    }
+
+    const draft: InitialQuotationData = {
+      companyName: req.company_name,
+      contactPerson: req.company_name,
+      contactNumber: req.phone,
+      companyEmail: req.email,
+      yourRef: `SPR-${req.id.slice(0, 8).toUpperCase()}`,
+      products,
+      notes: req.notes || '',
+      sourceRequestId: req.id,
+      sourceType: 'spare_parts',
+    };
+
+    setClaimingId(req.id);
+    try {
+      const claimRes = await claimQuoteRequest('spare_parts', req.id, draft);
+      if (claimRes.status === 'conflict') {
+        setQuoteConflict(claimRes);
+        return;
       }
+      if (claimRes.data) {
+        setRequests((prev) => prev.map((r) => (r.id === req.id ? { ...r, ...claimRes.data } : r)));
+      }
+      onPrepareQuotation(draft);
+    } catch (err: any) {
+      alert(err.message || 'Unable to claim request for quotation.');
+    } finally {
+      setClaimingId(null);
+    }
+  };
 
-      onPrepareQuotation({
-        companyName: req.company_name,
-        contactPerson: req.company_name,
-        contactNumber: req.phone,
-        companyEmail: req.email,
-        yourRef: `SPR-${req.id.slice(0, 8).toUpperCase()}`,
-        products,
-        notes: req.notes || '',
-        sourceRequestId: req.id,
-        sourceType: 'spare_parts',
-      });
+  const handleForceClaim = async () => {
+    if (!quoteConflict || !onPrepareQuotation) return;
+    setForceClaiming(true);
+    try {
+      const res = await claimQuoteRequest('spare_parts', quoteConflict.recordId, quoteConflict.pendingDraft, true);
+      if (res.status === 'claimed') {
+        const draft = quoteConflict.pendingDraft;
+        setQuoteConflict(null);
+        loadRequests();
+        onPrepareQuotation(draft);
+      }
+    } catch (err: any) {
+      alert(err.message || 'Failed to take over quotation lock.');
+    } finally {
+      setForceClaiming(false);
     }
   };
 
@@ -468,6 +507,16 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
                       >
                         {req.status}
                       </span>
+                      {req.quoted_invoice_number && (
+                        <div className="mt-1 text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded w-fit">
+                          {req.quoted_invoice_number}
+                        </div>
+                      )}
+                      {req.assigned_name && (
+                        <div className="mt-1 text-[10px] font-semibold text-gray-600 truncate max-w-[140px]" title={req.assigned_name}>
+                          By {req.assigned_name.split('@')[0]}
+                        </div>
+                      )}
                     </td>
 
                     {/* Actions */}
@@ -476,11 +525,12 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
                         {onPrepareQuotation && (
                           <button
                             onClick={() => handleStartQuote(req)}
-                            className="px-2.5 py-1.5 bg-primary text-white hover:bg-black font-bold text-xs rounded-lg transition-colors flex items-center gap-1 shadow-xs"
+                            disabled={claimingId === req.id}
+                            className="px-2.5 py-1.5 bg-primary text-white hover:bg-black font-bold text-xs rounded-lg transition-colors flex items-center gap-1 shadow-xs disabled:opacity-50"
                             title="Prepare official quotation for this spare part"
                           >
                             <span className="material-symbols-outlined text-sm">request_quote</span>
-                            <span>Quote</span>
+                            <span>{claimingId === req.id ? 'Checking...' : req.quoted_invoice_number ? 'Quote*' : 'Quote'}</span>
                           </button>
                         )}
                         <button
@@ -715,6 +765,18 @@ export default function SparePartsRequestsPage({ onNavigate: _onNavigate, onPrep
           </div>
         </div>
       )}
+
+      <QuoteConflictModal
+        conflict={quoteConflict}
+        busy={forceClaiming}
+        onOpenExisting={(inv) => {
+          const fallbackId = quoteConflict?.recordId;
+          setQuoteConflict(null);
+          onPrepareQuotation?.(invoiceToInitialQuotationData(inv, 'spare_parts', fallbackId));
+        }}
+        onForceProceed={handleForceClaim}
+        onCancel={() => setQuoteConflict(null)}
+      />
     </div>
   );
 }

@@ -52,6 +52,9 @@ export interface Inquiry {
   status?: 'new' | 'in_review' | 'responded' | 'closed';
   assigned_to?: string | null;
   assigned_name?: string | null;
+  assigned_at?: string | null;
+  quoted_invoice_id?: string | null;
+  quoted_invoice_number?: string | null;
   created_at?: string;
   updated_at?: string;
 }
@@ -104,6 +107,11 @@ export interface CompressorRequest {
   phone: string;
   status: 'new' | 'contacted' | 'quoted' | 'closed';
   notes?: string | null;
+  assigned_to?: string | null;
+  assigned_name?: string | null;
+  assigned_at?: string | null;
+  quoted_invoice_id?: string | null;
+  quoted_invoice_number?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -136,6 +144,11 @@ export interface SparePartsRequest {
   requires_servicing?: boolean;
   status: "new" | "contacted" | "quoted" | "closed";
   notes?: string | null;
+  assigned_to?: string | null;
+  assigned_name?: string | null;
+  assigned_at?: string | null;
+  quoted_invoice_id?: string | null;
+  quoted_invoice_number?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -172,6 +185,11 @@ export interface LeasingRequest {
   equipment_needed?: string | null;
   flow_rate_cfm?: string | null;
   desired_pressure?: string | null;
+  assigned_to?: string | null;
+  assigned_name?: string | null;
+  assigned_at?: string | null;
+  quoted_invoice_id?: string | null;
+  quoted_invoice_number?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -205,6 +223,11 @@ export interface LubricantRequest {
   phone: string;
   status: 'new' | 'contacted' | 'quoted' | 'closed';
   notes?: string | null;
+  assigned_to?: string | null;
+  assigned_name?: string | null;
+  assigned_at?: string | null;
+  quoted_invoice_id?: string | null;
+  quoted_invoice_number?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -259,6 +282,11 @@ export interface OrderRecord {
   status: OrderStatus;
   tracking_history: TrackingStep[];
   notes?: string | null;
+  assigned_to?: string | null;
+  assigned_name?: string | null;
+  assigned_at?: string | null;
+  quoted_invoice_id?: string | null;
+  quoted_invoice_number?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -293,4 +321,7 @@ export interface InitialQuotationData {
   notes?: string;
   sourceRequestId?: string;
   sourceType?: 'compressor' | 'spare_parts' | 'leasing' | 'lubricants' | 'order' | 'enquiry';
+  existingInvoiceId?: string;
+  existingInvoiceNumber?: string;
+  docType?: 'quotation' | 'invoice';
 }

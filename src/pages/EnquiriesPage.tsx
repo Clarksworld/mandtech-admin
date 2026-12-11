@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
 import { fetchInquiries, fetchInquiryStats, updateInquiryStatus, assignInquiry, deleteInquiry } from '../services/enquiriesService';
 import { Inquiry, InquiryStats, InitialQuotationData } from '../services/types';
+import { claimQuoteRequest, invoiceToInitialQuotationData, type ClaimConflictResult } from '../services/quoteClaimService';
+import QuoteConflictModal from '../components/QuoteConflictModal';
 import { getStoredUser } from '../services/authService';
 import type { TabType } from '../components/Layout';
 
@@ -92,6 +94,9 @@ export default function EnquiriesPage({ searchQuery: externalSearch, onNavigate:
   const [detailLoading, setDetailLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [quoteConflict, setQuoteConflict] = useState<ClaimConflictResult | null>(null);
+  const [forceClaiming, setForceClaiming] = useState(false);
 
   const currentUser = getStoredUser();
   const LIMIT = 12;
@@ -195,29 +200,68 @@ export default function EnquiriesPage({ searchQuery: externalSearch, onNavigate:
 
   const byClass = stats?.by_class;
 
-  const handleStartQuote = (enq: Inquiry) => {
-    if (onPrepareQuotation) {
-      const interests: string[] = Array.isArray(enq.equipment_interests) ? enq.equipment_interests : [];
-      const interestSummary = interests.join(', ') || enq.message?.slice(0, 50) || 'Equipment Supply / Consultation';
+  const handleStartQuote = async (enq: Inquiry) => {
+    if (!onPrepareQuotation) return;
+    const interests: string[] = Array.isArray(enq.equipment_interests) ? enq.equipment_interests : [];
+    const interestSummary = interests.join(', ') || enq.message?.slice(0, 50) || 'Equipment Supply / Consultation';
 
-      onPrepareQuotation({
-        companyName: enq.company || enq.name,
-        contactPerson: enq.name,
-        contactNumber: enq.phone || '',
-        companyEmail: enq.email,
-        yourRef: `ENQ-${enq.id?.slice(0, 8).toUpperCase() || 'GENERAL'}`,
-        products: [
-          {
-            partNumber: 'ENQ-COMMERCIAL',
-            productName: `Requisition: ${interestSummary}`,
-            qty: 1,
-            unitPrice: 0,
-          },
-        ],
-        notes: enq.message || '',
-        sourceRequestId: enq.id,
-        sourceType: 'enquiry',
-      });
+    const draft: InitialQuotationData = {
+      companyName: enq.company || enq.name,
+      contactPerson: enq.name,
+      contactNumber: enq.phone || '',
+      companyEmail: enq.email,
+      yourRef: `ENQ-${enq.id?.slice(0, 8).toUpperCase() || 'GENERAL'}`,
+      products: [
+        {
+          partNumber: 'ENQ-COMMERCIAL',
+          productName: `Requisition: ${interestSummary}`,
+          qty: 1,
+          unitPrice: 0,
+        },
+      ],
+      notes: enq.message || '',
+      sourceRequestId: enq.id,
+      sourceType: 'enquiry',
+    };
+
+    if (!enq.id) {
+      onPrepareQuotation(draft);
+      return;
+    }
+
+    setClaimingId(enq.id);
+    try {
+      const claimRes = await claimQuoteRequest('enquiry', enq.id, draft);
+      if (claimRes.status === 'conflict') {
+        setQuoteConflict(claimRes);
+        return;
+      }
+      if (claimRes.data) {
+        setEnquiries((prev) => prev.map((e) => (e.id === enq.id ? { ...e, ...claimRes.data } : e)));
+      }
+      onPrepareQuotation(draft);
+    } catch (err: any) {
+      setActionError(err.message || 'Unable to claim enquiry for quotation.');
+    } finally {
+      setClaimingId(null);
+    }
+  };
+
+  const handleForceClaim = async () => {
+    if (!quoteConflict || !onPrepareQuotation) return;
+    setForceClaiming(true);
+    try {
+      const res = await claimQuoteRequest('enquiry', quoteConflict.recordId, quoteConflict.pendingDraft, true);
+      if (res.status === 'claimed') {
+        const draft = quoteConflict.pendingDraft;
+        setQuoteConflict(null);
+        loadEnquiries();
+        onPrepareQuotation(draft);
+      }
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to take over quotation lock.');
+    } finally {
+      setForceClaiming(false);
     }
   };
 
@@ -423,6 +467,11 @@ export default function EnquiriesPage({ searchQuery: externalSearch, onNavigate:
                         <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold ${STATUS_STYLES[enq.status || 'new'] || STATUS_STYLES['new']}`}>
                           {STATUS_LABELS[enq.status || 'new'] || enq.status}
                         </span>
+                        {enq.quoted_invoice_number && (
+                          <div className="mt-1 text-[10px] font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded w-fit">
+                            {enq.quoted_invoice_number}
+                          </div>
+                        )}
                       </td>
                       <td className="p-4">
                         <p className="text-xs text-on-surface">{formatDate(enq.created_at)}</p>
@@ -433,11 +482,12 @@ export default function EnquiriesPage({ searchQuery: externalSearch, onNavigate:
                           {onPrepareQuotation && (
                             <button
                               onClick={() => handleStartQuote(enq)}
-                              className="bg-primary text-white hover:bg-black px-2.5 py-1 rounded text-xs font-bold transition-colors inline-flex items-center gap-1 shadow-xs"
+                              disabled={Boolean(enq.id && claimingId === enq.id)}
+                              className="bg-primary text-white hover:bg-black px-2.5 py-1 rounded text-xs font-bold transition-colors inline-flex items-center gap-1 shadow-xs disabled:opacity-50"
                               title="Prepare quotation for this enquiry"
                             >
                               <span className="material-symbols-outlined text-sm">request_quote</span>
-                              <span>Quote</span>
+                              <span>{enq.id && claimingId === enq.id ? 'Checking...' : enq.quoted_invoice_number ? 'Quote*' : 'Quote'}</span>
                             </button>
                           )}
                           {!enq.assigned_name && (
@@ -631,6 +681,18 @@ export default function EnquiriesPage({ searchQuery: externalSearch, onNavigate:
           </div>
         </div>
       )}
+
+      <QuoteConflictModal
+        conflict={quoteConflict}
+        busy={forceClaiming}
+        onOpenExisting={(inv) => {
+          const fallbackId = quoteConflict?.recordId;
+          setQuoteConflict(null);
+          onPrepareQuotation?.(invoiceToInitialQuotationData(inv, 'enquiry', fallbackId));
+        }}
+        onForceProceed={handleForceClaim}
+        onCancel={() => setQuoteConflict(null)}
+      />
     </div>
   );
 }

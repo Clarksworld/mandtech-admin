@@ -60,7 +60,13 @@ export default function App() {
       companyEmail: invoice.email,
       companyAddress: invoice.billing_address,
       yourRef: invoice.client_ref || invoice.invoice_number,
-      sourceType: invoice.doc_type === 'quotation' ? 'leasing' : 'spare_parts',
+      sourceType:
+        (invoice.source_type as InitialQuotationData['sourceType']) ||
+        (invoice.doc_type === 'quotation' ? 'leasing' : 'spare_parts'),
+      sourceRequestId: invoice.source_id || undefined,
+      existingInvoiceId: invoice.status === 'draft' ? invoice.id : undefined,
+      existingInvoiceNumber: invoice.status === 'draft' ? invoice.invoice_number : undefined,
+      docType: invoice.doc_type || 'quotation',
       products: (invoice.line_items || []).map((li) => ({
         partNumber: li.part_number,
         productName: li.description || li.product_name || '',

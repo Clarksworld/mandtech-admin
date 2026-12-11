@@ -32,3 +32,25 @@ export async function sendTestNotificationAlert(
     }
   );
 }
+
+export interface SignatureSettings {
+  signature_data_url: string | null;
+  signer_name: string;
+  signer_title: string;
+  updated_at?: string | null;
+}
+
+export async function fetchSignatureSettings(): Promise<{ data: SignatureSettings }> {
+  return apiRequest<{ data: SignatureSettings }>('/api/admin/settings/signature');
+}
+
+export async function updateSignatureSettings(payload: {
+  signature_data_url: string | null;
+  signer_name?: string;
+  signer_title?: string;
+}): Promise<{ message: string; data: SignatureSettings }> {
+  return apiRequest<{ message: string; data: SignatureSettings }>('/api/admin/settings/signature', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}

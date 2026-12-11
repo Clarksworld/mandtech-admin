@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import {
   createInvoice,
   fetchInvoices,
+  fetchNextInvoiceNumber,
   updateInvoiceStatus,
   sendInvoiceEmail,
   Invoice,
@@ -13,6 +14,8 @@ import { updateLeasingRequestStatus } from '../services/leasingRequestsService';
 import { updateLubricantRequestStatus } from '../services/lubricantsRequestsService';
 import { ordersService } from '../services/ordersService';
 import { updateInquiryStatus } from '../services/enquiriesService';
+import { fetchSignatureSettings, updateSignatureSettings } from '../services/settingsService';
+import { releaseQuoteRequest } from '../services/quoteClaimService';
 import { API_BASE_URL } from '../services/api';
 import { MandtechLogo } from '../components/Logo';
 import { BrandLogosFooter, DEFAULT_PARTNERS, type PartnerBrand } from '../components/BrandLogosFooter';
@@ -83,17 +86,11 @@ const PARTS_TERMS = [
   'NOTE: Any item/items needed to close this order which is not included in this quote will be quoted for in a separate quote.',
 ];
 
-function generateDocNumber(mode: TemplateMode, _type: 'INVOICE' | 'QUOTATION' = 'INVOICE'): string {
-  const d = new Date();
-  const yearSuffix = d.getFullYear().toString().slice(-2);
-  const month = (d.getMonth() + 1).toString().padStart(2, '0');
-  const day = d.getDate().toString().padStart(2, '0');
-  const rand = Math.floor(1000 + Math.random() * 9000);
-
-  if (mode === 'leasing') {
-    return `ELC0${yearSuffix}${month}${day}-${rand}`;
-  }
-  return `MI0${yearSuffix}${month}${day}${rand}`;
+function fallbackPreviewDocNumber(mode: TemplateMode, type: 'INVOICE' | 'QUOTATION' = 'INVOICE'): string {
+  const year = new Date().getFullYear();
+  if (mode === 'leasing') return `ELC-${year}-0001`;
+  if (type === 'QUOTATION') return `QT-${year}-0001`;
+  return `MI-${year}-0001`;
 }
 
 interface InvoicingPageProps {
@@ -256,8 +253,11 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
   const [contactPhone, setContactPhone] = useState('08188888207');
   const [contactEmail, setContactEmail] = useState('uloma.diriyai@oasispreform.com');
 
-  // Document Metadata
-  const [documentNo, setDocumentNo] = useState(() => generateDocNumber('parts', 'INVOICE'));
+  // Document Metadata & Sequential Numbering State
+  const [currentInvoiceId, setCurrentInvoiceId] = useState<string | null>(null);
+  const [isCustomDocNumber, setIsCustomDocNumber] = useState(false);
+  const [fetchingNextNo, setFetchingNextNo] = useState(false);
+  const [documentNo, setDocumentNo] = useState(() => fallbackPreviewDocNumber('parts', 'INVOICE'));
   const [docDate, setDocDate] = useState(() => {
     const d = new Date();
     return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
@@ -344,8 +344,13 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
   const [useCustomWords, setUseCustomWords] = useState(false);
   const [customWords, setCustomWords] = useState('');
 
-  // Signature toggle
+  // Signature state & backend persistence
   const [showSignature, setShowSignature] = useState(true);
+  const [signatureDataUrl, setSignatureDataUrl] = useState<string | null>(null);
+  const [signerName, setSignerName] = useState('');
+  const [signerTitle, setSignerTitle] = useState('');
+  const [signatureSaving, setSignatureSaving] = useState(false);
+  const [signatureStatusMsg, setSignatureStatusMsg] = useState<string | null>(null);
 
   // Saving / Database states
   const [saving, setSaving] = useState(false);
@@ -394,13 +399,43 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
     }).format(val);
   };
 
-  // Sync Storefront Request when received
+  const refreshNextDocNumber = async (mode: TemplateMode, heading: 'INVOICE' | 'QUOTATION') => {
+    setFetchingNextNo(true);
+    const docType: 'quotation' | 'invoice' = heading === 'QUOTATION' ? 'quotation' : 'invoice';
+    try {
+      const res = await fetchNextInvoiceNumber(docType, mode);
+      if (res?.data?.invoice_number) {
+        setDocumentNo(res.data.invoice_number);
+      }
+    } catch {
+      setDocumentNo(fallbackPreviewDocNumber(mode, heading));
+    } finally {
+      setFetchingNextNo(false);
+    }
+  };
+
+  // Sync Storefront Request or Existing Quotation when received (must run BEFORE auto-seq effect)
   useEffect(() => {
     if (initialData) {
+      const existingInvId = initialData.existingInvoiceId || null;
+      const existingDocNo = initialData.existingInvoiceNumber || null;
+      setCurrentInvoiceId(existingInvId);
+      setIsCustomDocNumber(Boolean(existingDocNo));
+
       const companyUpper = (initialData.companyName || '').toUpperCase();
-      if (initialData.sourceType === 'leasing' || initialData.sourceType === 'compressor') {
-        setTemplateMode('leasing');
-        setDocumentNo(generateDocNumber('leasing', docHeading));
+      const targetMode: TemplateMode =
+        initialData.sourceType === 'leasing' || initialData.sourceType === 'compressor' ? 'leasing' : 'parts';
+      const targetHeading: 'INVOICE' | 'QUOTATION' =
+        initialData.docType === 'invoice' ? 'INVOICE' : 'QUOTATION';
+
+      setTemplateMode(targetMode);
+      setDocHeading(targetHeading);
+
+      if (existingDocNo) {
+        setDocumentNo(existingDocNo);
+      }
+
+      if (targetMode === 'leasing') {
         setTableScopeTitle(`EQUIPMENT LEASING CONTRACT FOR ${companyUpper || 'FLEET LEASING'}`);
         setSalutationOpening(
           `Dear Sir,\nWe appreciate your enquiry, and hereby present our quotation for the Lease of our ${
@@ -408,13 +443,11 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
           } for use at your site (${initialData.companyAddress || 'Factory Base'}). We look forward to offer the best of our Service.`
         );
       } else {
-        setTemplateMode('parts');
-        setDocumentNo(generateDocNumber('parts', docHeading));
         setTableScopeTitle(`SUPPLY OF SPARES & SERVICE FOR ${companyUpper || 'COMPRESSOR FLEET'}`);
         setSalutationOpening(
           `Dear Sir,\nSequel to your request for ${
             initialData.products?.[0]?.productName || 'equipment spare parts & service'
-          },\nFind below our Invoice, as we look forward to offer the best of our service.`
+          },\nFind below our ${targetHeading === 'QUOTATION' ? 'Quotation' : 'Invoice'}, as we look forward to offer the best of our service.`
         );
       }
 
@@ -427,39 +460,53 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
 
       if (initialData.products && initialData.products.length > 0) {
         if (initialData.sourceType === 'leasing' || initialData.sourceType === 'compressor') {
-          setLeasingRows([
-            {
-              id: `l_init_1`,
-              productNo: '1',
-              description: `LEASING OF ${initialData.products[0].productName.toUpperCase()} with Electrical Cable, Air Hoses (20bar), and Fittings, etc`,
-              qty: 1,
-              cfm: 250,
-              dailyRatePerCfm: 1000,
-              unitPrice: 250000,
-              amount: 250000,
-            },
-            {
-              id: `l_init_2`,
-              productNo: '2',
-              description: 'MOBILIZATION/DE-MOBILIZATION (Handled by Customer)',
-              qty: 0,
-              cfm: 0,
-              dailyRatePerCfm: 0,
-              unitPrice: 0,
-              amount: 0,
-            },
-            {
-              id: `l_init_3`,
-              productNo: '3',
-              description: 'OPERATOR CHARGES',
-              qty: 1,
-              cfm: 1,
-              dailyRatePerCfm: 20000,
-              unitPrice: 20000,
-              amount: 20000,
-              isService: true,
-            },
-          ]);
+          if (existingInvId) {
+            setLeasingRows(
+              initialData.products.map((p, idx) => ({
+                id: `init_l_${idx}_${Date.now()}`,
+                productNo: p.partNumber || `${idx + 1}`,
+                description: p.productName.toUpperCase(),
+                qty: p.qty || 1,
+                unitPrice: p.unitPrice || 0,
+                amount: (p.qty || 1) * (p.unitPrice || 0),
+                isService: Boolean(p.isService),
+              }))
+            );
+          } else {
+            setLeasingRows([
+              {
+                id: `l_init_1`,
+                productNo: '1',
+                description: `LEASING OF ${initialData.products[0].productName.toUpperCase()} with Electrical Cable, Air Hoses (20bar), and Fittings, etc`,
+                qty: 1,
+                cfm: 250,
+                dailyRatePerCfm: 1000,
+                unitPrice: 250000,
+                amount: 250000,
+              },
+              {
+                id: `l_init_2`,
+                productNo: '2',
+                description: 'MOBILIZATION/DE-MOBILIZATION (Handled by Customer)',
+                qty: 0,
+                cfm: 0,
+                dailyRatePerCfm: 0,
+                unitPrice: 0,
+                amount: 0,
+              },
+              {
+                id: `l_init_3`,
+                productNo: '3',
+                description: 'OPERATOR CHARGES',
+                qty: 1,
+                cfm: 1,
+                dailyRatePerCfm: 20000,
+                unitPrice: 20000,
+                amount: 20000,
+                isService: true,
+              },
+            ]);
+          }
         } else {
           setPartsRows(
             initialData.products.map((p, idx) => ({
@@ -477,6 +524,13 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
     }
   }, [initialData]);
 
+  // Fetch sequential next document number when mode/heading changes (for new unsaved docs without manual override)
+  useEffect(() => {
+    if (!currentInvoiceId && !isCustomDocNumber && !initialData?.existingInvoiceNumber) {
+      refreshNextDocNumber(templateMode, docHeading);
+    }
+  }, [templateMode, docHeading, currentInvoiceId, isCustomDocNumber, initialData?.existingInvoiceNumber]);
+
   // Load past invoices
   const loadPastInvoices = () => {
     fetchInvoices()
@@ -488,7 +542,113 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
 
   useEffect(() => {
     loadPastInvoices();
+    fetchSignatureSettings()
+      .then((res) => {
+        if (res?.data) {
+          setSignatureDataUrl(res.data.signature_data_url || null);
+          setSignerName(res.data.signer_name || '');
+          setSignerTitle(res.data.signer_title || '');
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  // Normalize any uploaded image file to a crisp PNG data URL so both HTML and pdf-lib render it cleanly
+  const normalizeSignatureToPng = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to read image file'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('Unsupported image format'));
+        img.onload = () => {
+          const maxW = 600;
+          const maxH = 220;
+          const scale = Math.min(maxW / img.width, maxH / img.height, 1);
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Canvas context unavailable'));
+            return;
+          }
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/png'));
+        };
+        img.src = String(reader.result);
+      };
+      reader.readAsDataURL(file);
+    });
+
+  const handleSignatureUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      alert('Signature image must be smaller than 4MB');
+      return;
+    }
+    setSignatureSaving(true);
+    setSignatureStatusMsg(null);
+    try {
+      const pngDataUrl = await normalizeSignatureToPng(file);
+      const res = await updateSignatureSettings({
+        signature_data_url: pngDataUrl,
+        signer_name: signerName,
+        signer_title: signerTitle,
+      });
+      setSignatureDataUrl(res.data.signature_data_url || pngDataUrl);
+      setShowSignature(true);
+      setSignatureStatusMsg('Authorised signature saved for all admins & PDFs.');
+      setTimeout(() => setSignatureStatusMsg(null), 4000);
+    } catch (err: any) {
+      alert(err.message || 'Failed to upload signature');
+    } finally {
+      setSignatureSaving(false);
+    }
+  };
+
+  const handleSaveSignatureMeta = async () => {
+    setSignatureSaving(true);
+    setSignatureStatusMsg(null);
+    try {
+      const res = await updateSignatureSettings({
+        signature_data_url: signatureDataUrl,
+        signer_name: signerName,
+        signer_title: signerTitle,
+      });
+      setSignerName(res.data.signer_name || '');
+      setSignerTitle(res.data.signer_title || '');
+      setSignatureStatusMsg('Signatory details updated.');
+      setTimeout(() => setSignatureStatusMsg(null), 3500);
+    } catch (err: any) {
+      alert(err.message || 'Failed to save signatory details');
+    } finally {
+      setSignatureSaving(false);
+    }
+  };
+
+  const handleClearSignature = async () => {
+    setSignatureSaving(true);
+    setSignatureStatusMsg(null);
+    try {
+      await updateSignatureSettings({
+        signature_data_url: null,
+        signer_name: '',
+        signer_title: '',
+      });
+      setSignatureDataUrl(null);
+      setSignerName('');
+      setSignerTitle('');
+      setSignatureStatusMsg('Reverted to default signature.');
+      setTimeout(() => setSignatureStatusMsg(null), 3500);
+    } catch (err: any) {
+      alert(err.message || 'Failed to clear signature');
+    } finally {
+      setSignatureSaving(false);
+    }
+  };
 
   // Update line item helper
   const handleUpdateRow = (
@@ -594,7 +754,10 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
   // Switch Template Mode
   const handleSwitchTemplate = (mode: TemplateMode) => {
     setTemplateMode(mode);
-    setDocumentNo(generateDocNumber(mode, docHeading));
+    setIsCustomDocNumber(false);
+    if (!currentInvoiceId) {
+      refreshNextDocNumber(mode, docHeading);
+    }
     if (mode === 'leasing') {
       setTableScopeTitle('EQUIPMENT LEASING CONTRACT FOR ATLAS COPCO GA37+ AIR COMPRESSOR with Accessories');
       setSalutationOpening(
@@ -612,33 +775,58 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
   const syncQuotationStatusToSource = async (
     sourceType: string | undefined,
     sourceRequestId: string | undefined,
-    docNumber: string
+    docNumber: string,
+    targetStage: 'draft' | 'sent' = 'sent'
   ) => {
     if (!sourceType || !sourceRequestId) return;
-    const note = `Official quotation ${docNumber} generated and dispatched to client.`;
+    const note =
+      targetStage === 'draft'
+        ? `Quotation draft ${docNumber} prepared in Quotation Builder.`
+        : `Official quotation ${docNumber} generated and dispatched to client.`;
     try {
       switch (sourceType) {
         case 'compressor':
-          await updateCompressorRequestStatus(sourceRequestId, 'quoted', note);
+          await updateCompressorRequestStatus(
+            sourceRequestId,
+            targetStage === 'sent' ? 'quoted' : 'contacted',
+            note
+          );
           break;
         case 'spare_parts':
-          await updateSparePartsRequestStatus(sourceRequestId, 'quoted', note);
+          await updateSparePartsRequestStatus(
+            sourceRequestId,
+            targetStage === 'sent' ? 'quoted' : 'contacted',
+            note
+          );
           break;
         case 'leasing':
-          await updateLeasingRequestStatus(sourceRequestId, 'quoted', note);
+          await updateLeasingRequestStatus(
+            sourceRequestId,
+            targetStage === 'sent' ? 'quoted' : 'contacted',
+            note
+          );
           break;
         case 'lubricants':
-          await updateLubricantRequestStatus(sourceRequestId, 'quoted', note);
+          await updateLubricantRequestStatus(
+            sourceRequestId,
+            targetStage === 'sent' ? 'quoted' : 'contacted',
+            note
+          );
           break;
         case 'order':
-          await ordersService.updateStatus(sourceRequestId, {
-            status: 'confirmed',
-            title: 'Quotation Dispatched & Confirmed',
-            description: `Official quotation ${docNumber} dispatched to customer`,
-          });
+          if (targetStage === 'sent') {
+            await ordersService.updateStatus(sourceRequestId, {
+              status: 'confirmed',
+              title: 'Quotation Dispatched & Confirmed',
+              description: `Official quotation ${docNumber} dispatched to customer`,
+            });
+          }
           break;
         case 'enquiry':
-          await updateInquiryStatus(sourceRequestId, 'responded');
+          await updateInquiryStatus(
+            sourceRequestId,
+            targetStage === 'sent' ? 'responded' : 'in_review'
+          );
           break;
       }
     } catch (err) {
@@ -667,11 +855,22 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
       total: r.amount || 0,
     }));
 
+    const effectiveDocType: 'quotation' | 'invoice' =
+      docHeading === 'QUOTATION' ? 'quotation' : 'invoice';
+
     try {
-      const structuredNotes = `[Source: ${initialData?.sourceType || 'direct'}${initialData?.sourceRequestId ? ` | ID: ${initialData.sourceRequestId}` : ''}] Scope: ${tableScopeTitle}. Ref: ${yourRef}`;
+      const structuredNotes = `[Source: ${initialData?.sourceType || 'direct'}]${
+        initialData?.sourceRequestId ? ` [ID: ${initialData.sourceRequestId}]` : ''
+      } Scope: ${tableScopeTitle}. Ref: ${yourRef}`;
       const res = await createInvoice({
-        doc_type: templateMode === 'leasing' ? 'quotation' : 'invoice',
+        invoice_id: currentInvoiceId || undefined,
+        doc_type: effectiveDocType,
+        template_mode: templateMode,
         invoice_number: documentNo.trim(),
+        auto_assign_number: !currentInvoiceId && !isCustomDocNumber,
+        allow_auto_bump: true,
+        source_type: initialData?.sourceType || null,
+        source_id: initialData?.sourceRequestId || null,
         company: companyName.trim(),
         contact_name: attentionName.trim(),
         contact_phone: contactPhone.trim(),
@@ -689,10 +888,19 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
         currency: 'NGN',
         notes: structuredNotes,
         status,
+        show_signature: showSignature,
       });
 
-      if (status === 'sent' && initialData?.sourceRequestId && initialData?.sourceType) {
-        await syncQuotationStatusToSource(initialData.sourceType, initialData.sourceRequestId, res.data.invoice_number);
+      setCurrentInvoiceId(res.data.id);
+      setDocumentNo(res.data.invoice_number);
+
+      if (initialData?.sourceRequestId && initialData?.sourceType) {
+        await syncQuotationStatusToSource(
+          initialData.sourceType,
+          initialData.sourceRequestId,
+          res.data.invoice_number,
+          status
+        );
       }
 
       setSaveSuccessMsg(`Document ${res.data.invoice_number} saved to database as ${status.toUpperCase()}!`);
@@ -730,11 +938,22 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
       total: r.amount || 0,
     }));
 
+    const effectiveDocType: 'quotation' | 'invoice' =
+      docHeading === 'QUOTATION' ? 'quotation' : 'invoice';
+
     try {
-      const structuredNotes = `[Source: ${initialData?.sourceType || 'direct'}${initialData?.sourceRequestId ? ` | ID: ${initialData.sourceRequestId}` : ''}] Scope: ${tableScopeTitle}. Ref: ${yourRef}`;
+      const structuredNotes = `[Source: ${initialData?.sourceType || 'direct'}]${
+        initialData?.sourceRequestId ? ` [ID: ${initialData.sourceRequestId}]` : ''
+      } Scope: ${tableScopeTitle}. Ref: ${yourRef}`;
       const res = await createInvoice({
-        doc_type: templateMode === 'leasing' ? 'quotation' : 'invoice',
+        invoice_id: currentInvoiceId || undefined,
+        doc_type: effectiveDocType,
+        template_mode: templateMode,
         invoice_number: documentNo.trim(),
+        auto_assign_number: !currentInvoiceId && !isCustomDocNumber,
+        allow_auto_bump: true,
+        source_type: initialData?.sourceType || null,
+        source_id: initialData?.sourceRequestId || null,
         company: companyName.trim(),
         contact_name: attentionName.trim(),
         contact_phone: contactPhone.trim(),
@@ -752,11 +971,21 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
         currency: 'NGN',
         notes: structuredNotes,
         status: 'sent',
+        show_signature: showSignature,
       });
+
+      setCurrentInvoiceId(res.data.id);
+      const assignedDocNo = res.data.invoice_number;
+      setDocumentNo(assignedDocNo);
 
       // Synchronize quotation status back to originating request (compressor, parts, order, etc.)
       if (initialData?.sourceRequestId && initialData?.sourceType) {
-        await syncQuotationStatusToSource(initialData.sourceType, initialData.sourceRequestId, res.data.invoice_number);
+        await syncQuotationStatusToSource(
+          initialData.sourceType,
+          initialData.sourceRequestId,
+          assignedDocNo,
+          'sent'
+        );
       }
 
       // Construct WhatsApp message
@@ -769,7 +998,7 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
 
       const whatsappText = `*${companyProfile.companyName} - OFFICIAL QUOTATION*
 ━━━━━━━━━━━━━━━━━━━━━━━━
-📄 *Quotation Ref:* ${documentNo}
+📄 *Quotation Ref:* ${assignedDocNo}
 📅 *Date:* ${docDate}
 🏢 *Client:* ${companyName}
 👤 *Attention:* ${attentionName}
@@ -964,16 +1193,32 @@ Our engineering desk is on standby to facilitate mobilization.
             </button>
           </div>
 
-          {/* Show Signature toggle */}
-          <label className="flex items-center gap-1.5 px-3 py-1.5 bg-white border border-outline-variant rounded-lg text-xs font-bold text-gray-700 cursor-pointer shadow-xs">
-            <input
-              type="checkbox"
-              checked={showSignature}
-              onChange={(e) => setShowSignature(e.target.checked)}
-              className="accent-primary"
-            />
-            <span>Signature</span>
-          </label>
+          {/* Show Signature toggle & quick upload */}
+          <div className="flex items-center bg-white border border-outline-variant rounded-lg shadow-xs overflow-hidden">
+            <label className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold text-gray-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showSignature}
+                onChange={(e) => setShowSignature(e.target.checked)}
+                className="accent-primary"
+              />
+              <span>Signature</span>
+            </label>
+            <label
+              className="px-2.5 py-1.5 bg-gray-50 hover:bg-gray-100 border-l border-outline-variant text-[11px] font-bold text-primary cursor-pointer flex items-center gap-1 transition-colors"
+              title="Upload authorised signature image (PNG/JPG)"
+            >
+              <span className="material-symbols-outlined text-xs">draw</span>
+              <span>{signatureSaving ? 'Saving...' : signatureDataUrl ? 'Change' : 'Upload'}</span>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={handleSignatureUpload}
+                className="hidden"
+                disabled={signatureSaving}
+              />
+            </label>
+          </div>
 
           {/* Print / PDF Button */}
           <button
@@ -1029,10 +1274,17 @@ Our engineering desk is on standby to facilitate mobilization.
           </div>
           {onClearInitialData && (
             <button
-              onClick={onClearInitialData}
+              onClick={() => {
+                if (!currentInvoiceId && initialData?.sourceType && initialData?.sourceRequestId) {
+                  releaseQuoteRequest(initialData.sourceType, initialData.sourceRequestId).catch(() => {});
+                }
+                setCurrentInvoiceId(null);
+                setIsCustomDocNumber(false);
+                onClearInitialData();
+              }}
               className="px-2.5 py-1 bg-white border border-outline-variant hover:border-black rounded text-[11px] text-deep-charcoal font-bold transition-all shadow-2xs"
             >
-              Dismiss
+              {currentInvoiceId ? 'Dismiss' : 'Release Lock & Dismiss'}
             </button>
           )}
         </div>
@@ -1130,6 +1382,82 @@ Our engineering desk is on standby to facilitate mobilization.
                         </button>
                       )}
                     </div>
+                  </div>
+                </div>
+
+                {/* Authorised Signature Upload (Saved to Backend for All Admins & PDFs) */}
+                <div>
+                  <label className="font-bold text-gray-700 block mb-1">
+                    AUTHORISED SIGNATURE (ALL ADMINS &amp; PDFs)
+                  </label>
+                  <div className="p-2.5 bg-surface-container rounded-lg border border-outline-variant space-y-2.5">
+                    <div className="flex items-center gap-3">
+                      <div className="h-12 w-36 px-2 bg-white rounded border border-outline-variant flex items-center justify-center overflow-hidden shrink-0">
+                        {signatureDataUrl ? (
+                          <img
+                            src={signatureDataUrl}
+                            alt="Authorised Signature"
+                            className="max-h-10 max-w-full object-contain"
+                          />
+                        ) : (
+                          <span className="text-[10px] text-gray-400 font-medium">Default SVG Signature</span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <label className="px-3 py-1.5 bg-deep-charcoal hover:bg-black text-white rounded text-[11px] font-bold cursor-pointer transition-colors shadow-2xs flex items-center gap-1">
+                          <span className="material-symbols-outlined text-sm">draw</span>
+                          <span>{signatureSaving ? 'Uploading...' : 'Upload Signature'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={handleSignatureUpload}
+                            className="hidden"
+                            disabled={signatureSaving}
+                          />
+                        </label>
+                        {(signatureDataUrl || signerName || signerTitle) && (
+                          <button
+                            type="button"
+                            onClick={handleClearSignature}
+                            disabled={signatureSaving}
+                            className="px-2.5 py-1.5 border border-outline-variant hover:bg-surface rounded text-[11px] text-secondary font-bold transition-colors disabled:opacity-50"
+                          >
+                            Reset Default
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        value={signerName}
+                        onChange={(e) => setSignerName(e.target.value)}
+                        placeholder="Signatory Name (optional)"
+                        className="w-full bg-white border border-outline-variant p-1.5 rounded text-[11px] focus:border-primary outline-none"
+                      />
+                      <div className="flex gap-1.5">
+                        <input
+                          type="text"
+                          value={signerTitle}
+                          onChange={(e) => setSignerTitle(e.target.value)}
+                          placeholder="Designation (optional)"
+                          className="w-full bg-white border border-outline-variant p-1.5 rounded text-[11px] focus:border-primary outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveSignatureMeta}
+                          disabled={signatureSaving}
+                          className="px-2.5 py-1 bg-primary hover:bg-black text-white rounded text-[11px] font-bold shrink-0 disabled:opacity-50"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+
+                    {signatureStatusMsg && (
+                      <p className="text-[11px] font-semibold text-emerald-700">{signatureStatusMsg}</p>
+                    )}
                   </div>
                 </div>
 
@@ -1447,19 +1775,54 @@ Our engineering desk is on standby to facilitate mobilization.
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <div className="flex items-center justify-between mb-0.5">
-                    <label className="font-bold text-gray-700">DOCUMENT NO.</label>
-                    <button
-                      type="button"
-                      onClick={() => setDocumentNo(generateDocNumber(templateMode, docHeading))}
-                      className="text-[10px] text-primary hover:underline font-bold"
-                    >
-                      Re-roll
-                    </button>
+                    <label className="font-bold text-gray-700 flex items-center gap-1.5">
+                      <span>DOCUMENT NO.</span>
+                      {currentInvoiceId ? (
+                        <span className="text-[9px] font-bold bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded uppercase">
+                          Saved Draft
+                        </span>
+                      ) : (
+                        <span className="text-[9px] font-bold bg-blue-50 text-blue-700 px-1.5 py-0.5 rounded uppercase">
+                          Auto-Seq
+                        </span>
+                      )}
+                    </label>
+                    <div className="flex items-center gap-2">
+                      {currentInvoiceId && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCurrentInvoiceId(null);
+                            setIsCustomDocNumber(false);
+                            refreshNextDocNumber(templateMode, docHeading);
+                            onClearInitialData?.();
+                          }}
+                          className="text-[10px] text-secondary hover:text-black font-bold"
+                          title="Detach from saved document and start a new sequential number"
+                        >
+                          New No.
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={fetchingNextNo}
+                        onClick={() => {
+                          setIsCustomDocNumber(false);
+                          refreshNextDocNumber(templateMode, docHeading);
+                        }}
+                        className="text-[10px] text-primary hover:underline font-bold disabled:opacity-50"
+                      >
+                        {fetchingNextNo ? 'Loading...' : 'Next Seq'}
+                      </button>
+                    </div>
                   </div>
                   <input
                     type="text"
                     value={documentNo}
-                    onChange={(e) => setDocumentNo(e.target.value)}
+                    onChange={(e) => {
+                      setIsCustomDocNumber(true);
+                      setDocumentNo(e.target.value);
+                    }}
                     className="w-full bg-surface border border-outline-variant p-2 rounded text-xs font-mono font-black text-gray-900 focus:border-primary outline-none"
                   />
                 </div>
@@ -1943,22 +2306,34 @@ Our engineering desk is on standby to facilitate mobilization.
                       <td colSpan={3} rowSpan={4} className="p-2 border-r-2 border-black align-top bg-white">
                         <span className="font-black block uppercase text-[10px]">Authorised Signature:</span>
                         {showSignature && (
-                          <div className="pt-2 pl-3">
-                            {/* Stylized blue signature */}
-                            <svg className="w-32 h-10 text-blue-800" viewBox="0 0 160 50" fill="none">
-                              <path
-                                d="M 10 35 C 30 10, 45 40, 60 15 C 75 -5, 90 45, 105 25 C 120 10, 135 30, 150 15"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
+                          <div className="pt-1.5 pl-2">
+                            {signatureDataUrl ? (
+                              <img
+                                src={signatureDataUrl}
+                                alt="Authorised Signature"
+                                className="max-h-10 max-w-[150px] object-contain"
                               />
-                              <path
-                                d="M 25 38 C 50 42, 100 45, 145 36"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                                strokeLinecap="round"
-                              />
-                            </svg>
+                            ) : (
+                              <svg className="w-32 h-10 text-blue-800" viewBox="0 0 160 50" fill="none">
+                                <path
+                                  d="M 10 35 C 30 10, 45 40, 60 15 C 75 -5, 90 45, 105 25 C 120 10, 135 30, 150 15"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                  strokeLinecap="round"
+                                />
+                                <path
+                                  d="M 25 38 C 50 42, 100 45, 145 36"
+                                  stroke="currentColor"
+                                  strokeWidth="1.5"
+                                  strokeLinecap="round"
+                                />
+                              </svg>
+                            )}
+                            {(signerName || signerTitle) && (
+                              <div className="text-[8px] font-bold text-gray-800 mt-0.5 uppercase">
+                                {[signerName, signerTitle].filter(Boolean).join(' — ')}
+                              </div>
+                            )}
                           </div>
                         )}
                       </td>
@@ -2033,21 +2408,34 @@ Our engineering desk is on standby to facilitate mobilization.
                       <td colSpan={2} rowSpan={3} className="p-2 border-r-2 border-black align-top bg-white">
                         <span className="font-black block uppercase text-[10px]">Authorised Signature:</span>
                         {showSignature && (
-                          <div className="pt-2 pl-3">
-                            <svg className="w-32 h-10 text-blue-800" viewBox="0 0 160 50" fill="none">
-                              <path
-                                d="M 10 35 C 30 10, 45 40, 60 15 C 75 -5, 90 45, 105 25 C 120 10, 135 30, 150 15"
-                                stroke="currentColor"
-                                strokeWidth="2"
-                                strokeLinecap="round"
+                          <div className="pt-1.5 pl-2">
+                            {signatureDataUrl ? (
+                              <img
+                                src={signatureDataUrl}
+                                alt="Authorised Signature"
+                                className="max-h-10 max-w-[150px] object-contain"
                               />
-                              <path
-                                d="M 25 38 C 50 42, 100 45, 145 36"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                                strokeLinecap="round"
-                              />
-                            </svg>
+                            ) : (
+                              <svg className="w-32 h-10 text-blue-800" viewBox="0 0 160 50" fill="none">
+                                <path
+                                  d="M 10 35 C 30 10, 45 40, 60 15 C 75 -5, 90 45, 105 25 C 120 10, 135 30, 150 15"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                  strokeLinecap="round"
+                                />
+                                <path
+                                  d="M 25 38 C 50 42, 100 45, 145 36"
+                                  stroke="currentColor"
+                                  strokeWidth="1.5"
+                                  strokeLinecap="round"
+                                />
+                              </svg>
+                            )}
+                            {(signerName || signerTitle) && (
+                              <div className="text-[8px] font-bold text-gray-800 mt-0.5 uppercase">
+                                {[signerName, signerTitle].filter(Boolean).join(' — ')}
+                              </div>
+                            )}
                           </div>
                         )}
                       </td>

@@ -32,26 +32,27 @@ export interface SourceMeta {
 }
 
 export function getInvoiceSourceMeta(inv: Invoice): SourceMeta {
+  const srcType = (inv.source_type || '').toLowerCase();
   const notes = inv.notes || '';
   const ref = (inv.client_ref || '').toUpperCase();
   const docNo = (inv.invoice_number || '').toUpperCase();
 
-  if (notes.includes('[Source: compressor]') || ref.startsWith('CMP-') || ref.startsWith('CR-')) {
+  if (srcType === 'compressor' || notes.includes('[Source: compressor]') || ref.startsWith('CMP-') || ref.startsWith('CR-')) {
     return { key: 'compressor', label: 'Compressor Request', badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-300', icon: 'mode_fan' };
   }
-  if (notes.includes('[Source: order]') || ref.startsWith('ORD-') || ref.startsWith('YARD-')) {
+  if (srcType === 'order' || notes.includes('[Source: order]') || ref.startsWith('ORD-') || ref.startsWith('YARD-')) {
     return { key: 'order', label: 'Yard Requisition', badgeClass: 'bg-blue-50 text-blue-800 border-blue-300', icon: 'local_shipping' };
   }
-  if (notes.includes('[Source: spare_parts]') || ref.startsWith('SPR-') || ref.startsWith('PART-')) {
+  if (srcType === 'spare_parts' || notes.includes('[Source: spare_parts]') || ref.startsWith('SPR-') || ref.startsWith('PART-')) {
     return { key: 'spare_parts', label: 'Spare Parts', badgeClass: 'bg-purple-50 text-purple-800 border-purple-300', icon: 'build' };
   }
-  if (notes.includes('[Source: leasing]') || ref.startsWith('LSE-') || ref.startsWith('LR-') || docNo.startsWith('ELC')) {
+  if (srcType === 'leasing' || notes.includes('[Source: leasing]') || ref.startsWith('LSE-') || ref.startsWith('LR-') || docNo.startsWith('ELC')) {
     return { key: 'leasing', label: 'Leasing & Rental', badgeClass: 'bg-amber-50 text-amber-800 border-amber-300', icon: 'car_rental' };
   }
-  if (notes.includes('[Source: lubricants]') || ref.startsWith('LUB-')) {
+  if (srcType === 'lubricants' || notes.includes('[Source: lubricants]') || ref.startsWith('LUB-')) {
     return { key: 'lubricants', label: 'Lubricants & Fluids', badgeClass: 'bg-teal-50 text-teal-800 border-teal-300', icon: 'water_drop' };
   }
-  if (notes.includes('[Source: enquiry]') || ref.startsWith('ENQ-')) {
+  if (srcType === 'enquiry' || notes.includes('[Source: enquiry]') || ref.startsWith('ENQ-')) {
     return { key: 'enquiry', label: 'General Enquiry', badgeClass: 'bg-indigo-50 text-indigo-800 border-indigo-300', icon: 'mail' };
   }
   return { key: 'direct', label: 'Direct Quote', badgeClass: 'bg-slate-100 text-slate-700 border-slate-300', icon: 'request_quote' };

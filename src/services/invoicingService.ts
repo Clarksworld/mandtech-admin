@@ -35,8 +35,14 @@ export interface Invoice {
   total: number;
   currency: string;
   status: 'draft' | 'sent' | 'paid' | 'cancelled';
+  show_signature?: boolean;
+  source_type?: string | null;
+  source_id?: string | null;
+  created_by?: string | null;
+  created_by_email?: string | null;
   notes?: string;
   created_at: string;
+  updated_at?: string;
 }
 
 export interface InvoicesResponse {
@@ -61,9 +67,37 @@ export async function fetchInvoices(params: {
   return apiRequest<InvoicesResponse>(`/api/admin/invoices${qs ? `?${qs}` : ''}`);
 }
 
+export async function fetchNextInvoiceNumber(
+  docType: 'quotation' | 'invoice' = 'quotation',
+  templateMode?: 'parts' | 'leasing'
+): Promise<{ data: { invoice_number: string; prefix: string } }> {
+  const query = new URLSearchParams({ doc_type: docType });
+  if (templateMode) query.append('template_mode', templateMode);
+  return apiRequest<{ data: { invoice_number: string; prefix: string } }>(
+    `/api/admin/invoices/next-number?${query.toString()}`
+  );
+}
+
+export async function fetchInvoicesBySource(
+  sourceType: string,
+  sourceId: string
+): Promise<{ data: Invoice[] }> {
+  const query = new URLSearchParams({
+    source_type: sourceType,
+    source_id: sourceId,
+  });
+  return apiRequest<{ data: Invoice[] }>(`/api/admin/invoices/by-source?${query.toString()}`);
+}
+
 export async function createInvoice(payload: {
+  invoice_id?: string | null;
   doc_type?: 'quotation' | 'invoice';
+  template_mode?: 'parts' | 'leasing';
   invoice_number?: string;
+  auto_assign_number?: boolean;
+  allow_auto_bump?: boolean;
+  source_type?: string | null;
+  source_id?: string | null;
   company: string;
   contact_name: string;
   contact_phone?: string;
@@ -81,6 +115,7 @@ export async function createInvoice(payload: {
   currency?: string;
   notes?: string;
   status?: string;
+  show_signature?: boolean;
 }): Promise<{ data: Invoice }> {
   return apiRequest<{ data: Invoice }>('/api/admin/invoices', {
     method: 'POST',
