@@ -564,6 +564,33 @@ export default function InvoicingPage({ initialData, onClearInitialData, onNavig
     }
   };
 
+  const STANDARD_SERVICING_ITEMS = [
+    'SERVICE CHARGE',
+    'OUTSTATION (2 ENGINEERS 2 NIGHTS)',
+    'LOGISTICS (To & From Office Lumpsum )',
+  ] as const;
+
+  const missingServicingItems = STANDARD_SERVICING_ITEMS.filter(
+    (label) => !partsRows.some((r) => r.description.trim().toUpperCase() === label.trim().toUpperCase())
+  );
+
+  const handleAddServicingItems = () => {
+    if (templateMode !== 'parts' || missingServicingItems.length === 0) return;
+    setPartsRows((prev) => {
+      const baseNo = prev.length;
+      const toAdd: QuotationRow[] = missingServicingItems.map((label, idx) => ({
+        id: `srv_${Date.now()}_${idx}`,
+        productNo: String(baseNo + idx + 1),
+        description: label,
+        qty: 1,
+        unitPrice: 0,
+        amount: 0,
+        isService: true,
+      }));
+      return [...prev, ...toAdd];
+    });
+  };
+
   // Switch Template Mode
   const handleSwitchTemplate = (mode: TemplateMode) => {
     setTemplateMode(mode);
@@ -1527,19 +1554,32 @@ Our engineering desk is on standby to facilitate mobilization.
 
           {/* Card 4: Products / Requisition Items */}
           <div className="bg-surface-white border border-outline-variant p-5 rounded-xl shadow-sm">
-            <div className="flex justify-between items-center mb-3">
+            <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
               <h3 className="text-xs font-bold text-primary uppercase tracking-wider flex items-center gap-1.5">
                 <span className="material-symbols-outlined text-base">format_list_numbered</span>
                 Line Items ({activeRows.length})
               </h3>
-              <button
-                type="button"
-                onClick={() => handleAddRow(templateMode)}
-                className="px-2.5 py-1 bg-primary text-white text-xs font-bold rounded hover:bg-black transition-all flex items-center gap-1"
-              >
-                <span className="material-symbols-outlined text-xs">add</span>
-                Add Item
-              </button>
+              <div className="flex items-center gap-1.5">
+                {templateMode === 'parts' && missingServicingItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleAddServicingItems}
+                    className="px-2.5 py-1 bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold rounded hover:bg-amber-200 transition-all flex items-center gap-1"
+                    title="Append SERVICE CHARGE, OUTSTATION, and LOGISTICS at 0.00 default"
+                  >
+                    <span className="material-symbols-outlined text-xs">engineering</span>
+                    + Servicing Items
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleAddRow(templateMode)}
+                  className="px-2.5 py-1 bg-primary text-white text-xs font-bold rounded hover:bg-black transition-all flex items-center gap-1"
+                >
+                  <span className="material-symbols-outlined text-xs">add</span>
+                  Add Item
+                </button>
+              </div>
             </div>
 
             <div className="space-y-3 text-xs max-h-96 overflow-y-auto pr-1">
@@ -1549,9 +1589,16 @@ Our engineering desk is on standby to facilitate mobilization.
                   className="p-3 bg-surface-container-low rounded-lg border border-outline-variant space-y-2 relative"
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black uppercase tracking-wider bg-black text-white px-2 py-0.5 rounded">
-                      #{idx + 1}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-black uppercase tracking-wider bg-black text-white px-2 py-0.5 rounded">
+                        #{idx + 1}
+                      </span>
+                      {row.isService && (
+                        <span className="text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-900 border border-amber-300 px-1.5 py-0.5 rounded">
+                          Servicing
+                        </span>
+                      )}
+                    </div>
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-bold text-xs text-primary">
                         =N= {fmtNumber(row.amount)}
