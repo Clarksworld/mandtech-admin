@@ -6,6 +6,11 @@ import {
   DashboardStats,
   UnifiedLiveActivity,
 } from '../services/dashboardService';
+import {
+  fetchUncompletedReminders,
+  type UncompletedRemindersResponse,
+} from '../services/remindersService';
+import PendingJobsSlider from '../components/PendingJobsSlider';
 import type { TabType } from '../components/Layout';
 
 interface DashboardPageProps {
@@ -15,6 +20,7 @@ interface DashboardPageProps {
 export default function DashboardPage({ onNavigate }: DashboardPageProps) {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [liveFeed, setLiveFeed] = useState<UnifiedLiveActivity[]>([]);
+  const [reminders, setReminders] = useState<UncompletedRemindersResponse | null>(null);
   const [loading, setLoading] = useState(true);
 
   const loadData = useCallback(async () => {
@@ -22,12 +28,14 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
       const isOnline = await checkBackendHealth();
 
       if (isOnline) {
-        const [statsData, feedData] = await Promise.all([
+        const [statsData, feedData, reminderData] = await Promise.all([
           fetchComprehensiveStats(),
           fetchUnifiedLiveFeed(12),
+          fetchUncompletedReminders().catch(() => null),
         ]);
         setStats(statsData);
         setLiveFeed(feedData);
+        if (reminderData) setReminders(reminderData);
       }
     } catch (err) {
       console.error('Failed to load dashboard data:', err);
@@ -38,12 +46,41 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
 
   useEffect(() => {
     loadData();
-    // Auto-refresh every 30 seconds for live operations
+    // Refresh every 60s only while tab is active/visible to stay lean on serverless & DB usage
     const interval = setInterval(() => {
-      loadData();
-    }, 30000);
-    return () => clearInterval(interval);
+      if (document.visibilityState === 'visible') {
+        loadData();
+      }
+    }, 60000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        loadData();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [loadData]);
+
+  const handleAlertSnoozed = (itemKey: string) => {
+    setReminders((prev) => {
+      if (!prev) return prev;
+      const nextAlerts = prev.alerts.filter((a) => a.item_key !== itemKey);
+      return {
+        ...prev,
+        alerts: nextAlerts,
+        counts: {
+          ...prev.counts,
+          total_alerts: nextAlerts.length,
+          emergency_count: nextAlerts.filter((a) => a.severity === 'emergency').length,
+          stale_count: nextAlerts.filter((a) => a.severity === 'stale').length,
+          attention_count: nextAlerts.filter((a) => a.severity === 'attention').length,
+        },
+      };
+    });
+  };
 
   const handleManualRefresh = () => {
     loadData();
@@ -66,6 +103,13 @@ export default function DashboardPage({ onNavigate }: DashboardPageProps) {
 
   return (
     <div className="space-y-8 animate-fade-in pb-16 font-body-md">
+      {/* Uncompleted Jobs Slider + 1-Line Debt Summary */}
+      <PendingJobsSlider
+        data={reminders}
+        onNavigate={onNavigate}
+        onAlertSnoozed={handleAlertSnoozed}
+      />
+
       {/* Key Performance Metrics Grid (Real data from frontend) */}
       <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
         {/* Metric 1 - Total Inbound Leads */}
