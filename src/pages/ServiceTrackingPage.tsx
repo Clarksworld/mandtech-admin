@@ -10,9 +10,11 @@ import {
   type ServiceTicketStats,
 } from '../services/ticketsService';
 import type { ServiceTicket, ServiceTicketStatus } from '../services/types';
+import type { TabType } from '../components/Layout';
 
 interface ServiceTrackingPageProps {
   searchQuery?: string;
+  onNavigate?: (tab: TabType) => void;
 }
 
 const ORDERED_STAGES: ServiceTicketStatus[] = [
@@ -26,7 +28,7 @@ const ORDERED_STAGES: ServiceTicketStatus[] = [
   'cancelled',
 ];
 
-export default function ServiceTrackingPage({ searchQuery: externalSearch }: ServiceTrackingPageProps) {
+export default function ServiceTrackingPage({ searchQuery: externalSearch, onNavigate }: ServiceTrackingPageProps) {
   const [tickets, setTickets] = useState<ServiceTicket[]>([]);
   const [stats, setStats] = useState<ServiceTicketStats | null>(null);
   const [loading, setLoading] = useState(true);
@@ -391,10 +393,43 @@ export default function ServiceTrackingPage({ searchQuery: externalSearch }: Ser
                       </td>
 
                       <td className="py-3.5 px-4 whitespace-nowrap">
-                        <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border ${cfg.badgeClass}`}>
-                          <span className="material-symbols-outlined text-sm">{cfg.icon}</span>
-                          {cfg.label}
-                        </span>
+                        <div className="flex flex-col items-start gap-1">
+                          <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-bold border ${cfg.badgeClass}`}>
+                            <span className="material-symbols-outlined text-sm">{cfg.icon}</span>
+                            {cfg.label}
+                          </span>
+                          {t.status === 'completed' && !t.invoice_summary && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate?.('receivables')}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black hover:bg-amber-200 cursor-pointer"
+                            >
+                              <span className="material-symbols-outlined text-[12px]">warning</span>
+                              Unbilled Job
+                            </button>
+                          )}
+                          {t.invoice_summary && Number(t.invoice_summary.balance_due || 0) > 0.01 && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate?.('receivables')}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-black border cursor-pointer ${
+                                t.status === 'completed'
+                                  ? 'bg-red-100 text-red-800 border-red-300 hover:bg-red-200'
+                                  : 'bg-blue-50 text-blue-800 border-blue-200 hover:bg-blue-100'
+                              }`}
+                              title="View in Completed Jobs & Debt Tracker"
+                            >
+                              <span className="material-symbols-outlined text-[12px]">payments</span>
+                              {t.status === 'completed' ? 'Debt' : 'Owed'}: ₦{Number(t.invoice_summary.balance_due).toLocaleString()}
+                            </button>
+                          )}
+                          {t.invoice_summary && t.invoice_summary.status === 'paid' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                              <span className="material-symbols-outlined text-[12px]">verified</span>
+                              Paid
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1">
@@ -462,6 +497,38 @@ export default function ServiceTrackingPage({ searchQuery: externalSearch }: Ser
                 <strong className="block text-[10px] uppercase tracking-wider text-gray-500 mb-1">Job Description</strong>
                 {selectedTicket.description}
               </div>
+
+              {editStatus === 'completed' && (!selectedTicket.invoice_summary || Number(selectedTicket.invoice_summary.balance_due || 0) > 0.01) && (
+                <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl flex items-center justify-between gap-3 text-amber-950">
+                  <div className="flex items-start gap-2">
+                    <span className="material-symbols-outlined text-amber-700 text-lg shrink-0">account_balance_wallet</span>
+                    <div>
+                      <div className="font-black text-xs">
+                        {!selectedTicket.invoice_summary
+                          ? 'Completed Job Has No Linked Invoice Yet'
+                          : `Outstanding Balance on Completed Job: ₦${Number(selectedTicket.invoice_summary.balance_due).toLocaleString()}`}
+                      </div>
+                      <div className="text-[11px] text-amber-800">
+                        {!selectedTicket.invoice_summary
+                          ? 'Once marked completed, this job will automatically appear under Completed & Unbilled in the Debt Tracker.'
+                          : `Document ${selectedTicket.invoice_summary.invoice_number} is still awaiting full settlement.`}
+                      </div>
+                    </div>
+                  </div>
+                  {onNavigate && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedTicket(null);
+                        onNavigate('receivables');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-amber-700 text-white font-bold text-[11px] shrink-0 hover:bg-amber-800 cursor-pointer"
+                    >
+                      Open Debt Tracker
+                    </button>
+                  )}
+                </div>
+              )}
 
               <form onSubmit={handleSaveTicket} className="space-y-3 border border-outline-variant rounded-xl p-4">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

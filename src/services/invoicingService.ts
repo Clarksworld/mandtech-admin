@@ -34,7 +34,14 @@ export interface Invoice {
   vat_amount: number;
   total: number;
   currency: string;
-  status: 'draft' | 'sent' | 'paid' | 'cancelled';
+  status: 'draft' | 'sent' | 'partial' | 'paid' | 'overdue' | 'cancelled';
+  amount_paid?: number;
+  balance_due?: number;
+  due_date?: string | null;
+  payment_terms?: string | null;
+  last_payment_at?: string | null;
+  paid_at?: string | null;
+  last_reminder_at?: string | null;
   show_signature?: boolean;
   source_type?: string | null;
   source_id?: string | null;
@@ -134,6 +141,19 @@ export async function fetchInvoiceById(id: string): Promise<{ data: Invoice }> {
   return apiRequest<{ data: Invoice }>(`/api/admin/invoices/${id}`);
 }
 
+export interface InvoicePayment {
+  id: string;
+  invoice_id: string;
+  amount: number;
+  payment_date: string;
+  payment_method: string;
+  reference_no?: string | null;
+  notes?: string | null;
+  recorded_by?: string | null;
+  recorded_by_email?: string | null;
+  created_at: string;
+}
+
 export async function sendInvoiceEmail(id: string): Promise<{
   success: boolean;
   message: string;
@@ -143,5 +163,78 @@ export async function sendInvoiceEmail(id: string): Promise<{
   return apiRequest<{ success: boolean; message: string; pdf_url: string; data: Invoice }>(
     `/api/admin/invoices/${id}/send-email`,
     { method: 'POST' }
+  );
+}
+
+export async function fetchInvoicePayments(
+  id: string
+): Promise<{ data: InvoicePayment[]; invoice: Invoice }> {
+  return apiRequest<{ data: InvoicePayment[]; invoice: Invoice }>(
+    `/api/admin/invoices/${id}/payments`
+  );
+}
+
+export async function recordInvoicePayment(
+  id: string,
+  payload: {
+    amount: number;
+    payment_date?: string;
+    payment_method?: string;
+    reference_no?: string;
+    notes?: string;
+  }
+): Promise<{ data: Invoice; payments: InvoicePayment[]; message: string }> {
+  return apiRequest<{ data: Invoice; payments: InvoicePayment[]; message: string }>(
+    `/api/admin/invoices/${id}/payments`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function deleteInvoicePayment(
+  invoiceId: string,
+  paymentId: string
+): Promise<{ data: Invoice; payments: InvoicePayment[] }> {
+  return apiRequest<{ data: Invoice; payments: InvoicePayment[] }>(
+    `/api/admin/invoices/${invoiceId}/payments/${paymentId}`,
+    { method: 'DELETE' }
+  );
+}
+
+export async function updateInvoicePaymentTerms(
+  id: string,
+  payload: { due_date?: string | null; payment_terms?: string | null }
+): Promise<{ data: Invoice }> {
+  return apiRequest<{ data: Invoice }>(`/api/admin/invoices/${id}/payment-terms`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function convertQuotationToInvoice(
+  id: string,
+  payload?: { due_date?: string | null; payment_terms?: string | null }
+): Promise<{ data: Invoice; message: string }> {
+  return apiRequest<{ data: Invoice; message: string }>(
+    `/api/admin/invoices/${id}/convert-to-invoice`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }
+  );
+}
+
+export async function sendPaymentReminder(
+  id: string,
+  custom_note?: string
+): Promise<{ success: boolean; message: string; data: Invoice }> {
+  return apiRequest<{ success: boolean; message: string; data: Invoice }>(
+    `/api/admin/invoices/${id}/send-reminder`,
+    {
+      method: 'POST',
+      body: JSON.stringify({ custom_note }),
+    }
   );
 }

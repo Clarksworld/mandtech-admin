@@ -302,6 +302,20 @@ For technical clarifications or mobilization dispatch:
             SENT
           </span>
         );
+      case 'partial':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300">
+            <span className="w-1.5 h-1.5 rounded-full bg-indigo-600"></span>
+            PART-PAID
+          </span>
+        );
+      case 'overdue':
+        return (
+          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-orange-100 text-orange-800 border border-orange-300">
+            <span className="w-1.5 h-1.5 rounded-full bg-orange-600"></span>
+            OVERDUE
+          </span>
+        );
       case 'paid':
         return (
           <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800 border border-blue-300">
@@ -503,6 +517,8 @@ For technical clarifications or mobilization dispatch:
             {[
               { id: 'all', label: 'All Documents' },
               { id: 'sent', label: 'Sent' },
+              { id: 'partial', label: 'Part-Paid' },
+              { id: 'overdue', label: 'Overdue' },
               { id: 'draft', label: 'Drafts' },
               { id: 'paid', label: 'Paid / Won' },
               { id: 'cancelled', label: 'Cancelled' },
@@ -654,7 +670,12 @@ For technical clarifications or mobilization dispatch:
 
                     {/* Total Amount */}
                     <td className="py-3.5 px-4 text-right font-mono font-bold text-deep-charcoal">
-                      ₦{fmt(inv.total)}
+                      <div>₦{fmt(inv.total)}</div>
+                      {Number(inv.amount_paid || 0) > 0 && Number(inv.balance_due || 0) > 0.01 && (
+                        <div className="text-[10px] font-bold text-red-700 mt-0.5">
+                          Owed: ₦{fmt(inv.balance_due)}
+                        </div>
+                      )}
                     </td>
 
                     {/* Status Badge */}
@@ -768,8 +789,8 @@ For technical clarifications or mobilization dispatch:
                 <span className="text-xs text-secondary font-medium hidden sm:inline">
                   Change Status:
                 </span>
-                <div className="flex items-center gap-1.5 bg-white p-1 rounded-lg border border-outline-variant shadow-xs">
-                  {(['draft', 'sent', 'paid', 'cancelled'] as const).map((st) => (
+                <div className="flex items-center gap-1.5 bg-white p-1 rounded-lg border border-outline-variant shadow-xs flex-wrap">
+                  {(['draft', 'sent', 'partial', 'paid', 'overdue', 'cancelled'] as const).map((st) => (
                     <button
                       key={st}
                       disabled={updatingStatus || selectedProposal.status === st}

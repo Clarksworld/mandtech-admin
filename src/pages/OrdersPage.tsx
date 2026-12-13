@@ -560,6 +560,38 @@ export default function OrdersPage({ onNavigate, onPrepareQuotation }: OrdersPag
                             {order.quoted_invoice_number}
                           </div>
                         )}
+                        {order.status === 'delivered' && !order.invoice_summary && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigate?.('receivables')}
+                            className="mt-1 text-[10px] font-black text-amber-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 px-1.5 py-0.5 rounded w-fit flex items-center gap-1 cursor-pointer"
+                            title="Delivered order has no invoice — open Completed Jobs & Debt Tracker"
+                          >
+                            <span className="material-symbols-outlined text-[11px]">warning</span>
+                            Delivered • Unbilled
+                          </button>
+                        )}
+                        {order.invoice_summary && Number(order.invoice_summary.balance_due || 0) > 0.01 && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigate?.('receivables')}
+                            className={`mt-1 text-[10px] font-black border px-1.5 py-0.5 rounded w-fit flex items-center gap-1 cursor-pointer ${
+                              order.status === 'delivered'
+                                ? 'text-red-800 bg-red-100 hover:bg-red-200 border-red-300'
+                                : 'text-blue-800 bg-blue-50 hover:bg-blue-100 border-blue-200'
+                            }`}
+                            title="Open Completed Jobs & Debt Tracker"
+                          >
+                            <span className="material-symbols-outlined text-[11px]">payments</span>
+                            {order.status === 'delivered' ? 'Debt' : 'Owed'}: ₦{Number(order.invoice_summary.balance_due).toLocaleString()}
+                          </button>
+                        )}
+                        {order.invoice_summary && order.invoice_summary.status === 'paid' && (
+                          <div className="mt-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded w-fit flex items-center gap-1">
+                            <span className="material-symbols-outlined text-[11px]">verified</span>
+                            Paid
+                          </div>
+                        )}
                         {order.service_ticket_id && (
                           <button
                             type="button"

@@ -91,6 +91,18 @@ export type ServiceTicketStatus =
   | 'completed'
   | 'cancelled';
 
+export interface InvoiceSummary {
+  id: string;
+  invoice_number: string;
+  doc_type: 'quotation' | 'invoice';
+  status: 'draft' | 'sent' | 'partial' | 'paid' | 'overdue' | 'cancelled';
+  total: number;
+  amount_paid: number;
+  balance_due: number;
+  due_date?: string | null;
+  currency?: string;
+}
+
 export interface ServiceTicket {
   id: string;
   asset_serial_id: string;
@@ -110,6 +122,8 @@ export interface ServiceTicket {
   site_address?: string | null;
   quoted_invoice_number?: string | null;
   requires_parts?: boolean;
+  completed_at?: string | null;
+  invoice_summary?: InvoiceSummary | null;
   logs?: ServiceTicketLog[];
   created_at?: string;
   updated_at?: string;
@@ -181,6 +195,7 @@ export interface SparePartsRequest {
   quoted_invoice_id?: string | null;
   quoted_invoice_number?: string | null;
   service_ticket_id?: string | null;
+  invoice_summary?: InvoiceSummary | null;
   created_at: string;
   updated_at: string;
 }
@@ -320,6 +335,7 @@ export interface OrderRecord {
   quoted_invoice_id?: string | null;
   quoted_invoice_number?: string | null;
   service_ticket_id?: string | null;
+  invoice_summary?: InvoiceSummary | null;
   created_at: string;
   updated_at: string;
 }
