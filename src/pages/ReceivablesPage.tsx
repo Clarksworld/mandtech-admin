@@ -431,7 +431,7 @@ export default function ReceivablesPage({
             type="text"
             value={localSearch}
             onChange={(e) => setLocalSearch(e.target.value)}
-            placeholder="Filter by job ref (MT-..., ORD-...), invoice no (MI-...), company, or email..."
+            placeholder="Filter by job ref (MT-..., ORD-...), invoice no (IV.../MI-...), company, or email..."
             className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30"
           />
         </div>
@@ -623,7 +623,7 @@ export default function ReceivablesPage({
                                 <button
                                   onClick={() => setConvertItem(item)}
                                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 cursor-pointer"
-                                  title="Convert Quotation to Commercial Invoice (MI-...)"
+                                  title="Convert Quotation to Commercial Invoice (IV...)"
                                 >
                                   <span className="material-symbols-outlined text-sm">swap_horiz</span>
                                   To Invoice
@@ -914,7 +914,7 @@ export default function ReceivablesPage({
               <p className="text-slate-600">
                 Convert Quotation <strong className="font-mono">{convertItem.invoice_number}</strong> for{' '}
                 <strong>{convertItem.company}</strong> ({fmt(convertItem.total, convertItem.currency)}) into a numbered{' '}
-                <strong>Final Commercial Invoice (MI-...)</strong> linked to job <strong>{convertItem.job_ref}</strong>.
+                <strong>Final Commercial Invoice (IV...)</strong> linked to job <strong>{convertItem.job_ref}</strong>.
               </p>
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">Payment Due Date</label>

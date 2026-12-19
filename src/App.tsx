@@ -31,7 +31,7 @@ const searchPlaceholders: Record<TabType, string> = {
   'lubricant-requests': 'Search lubricant requests by company, fluid spec, volume, hub…',
   enquiries: 'Search enquiries by name, company, email…',
   'service-tracking': 'Search service jobs by MT-ticket, company, engineer, ref…',
-  receivables: 'Search completed job debt by MT-ticket, ORD, MI-invoice, company…',
+  receivables: 'Search completed job debt by MT-ticket, ORD, IV-invoice, company…',
   leads: 'Search requests...',
   inventory: 'Quick find machinery...',
   invoicing: 'Search quotations, invoices, equipment, or clients...',

@@ -87,10 +87,14 @@ const PARTS_TERMS = [
 ];
 
 function fallbackPreviewDocNumber(mode: TemplateMode, type: 'INVOICE' | 'QUOTATION' = 'INVOICE'): string {
-  const year = new Date().getFullYear();
-  if (mode === 'leasing') return `ELC-${year}-0001`;
-  if (type === 'QUOTATION') return `QT-${year}-0001`;
-  return `MI-${year}-0001`;
+  const now = new Date();
+  const yy = String(now.getFullYear()).slice(-2);
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const dd = String(now.getDate()).padStart(2, '0');
+  const yymmdd = `${yy}${mm}${dd}`;
+  if (mode === 'leasing') return `ELC${yymmdd}01`;
+  if (type === 'QUOTATION') return `QT${yymmdd}01`;
+  return `IV${yymmdd}01`;
 }
 
 interface InvoicingPageProps {

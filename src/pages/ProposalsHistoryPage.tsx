@@ -6,6 +6,8 @@ import {
   Invoice,
 } from '../services/invoicingService';
 import { API_BASE_URL } from '../services/api';
+import { fetchWaybills, openWaybillPdf, type Waybill } from '../services/waybillsService';
+import WaybillModal from '../components/WaybillModal';
 import type { TabType } from '../components/Layout';
 
 interface ProposalsHistoryPageProps {
@@ -82,17 +84,27 @@ export default function ProposalsHistoryPage({
   const [sendMethod, setSendMethod] = useState<'email' | 'whatsapp' | 'both'>('both');
   const [sendSuccessMsg, setSendSuccessMsg] = useState<string | null>(null);
 
+  // Waybills state (issued from Sent / Accepted Proposals)
+  const [waybills, setWaybills] = useState<Waybill[]>([]);
+  const [waybillModalOpen, setWaybillModalOpen] = useState(false);
+  const [waybillSourceProposal, setWaybillSourceProposal] = useState<Invoice | null>(null);
+  const [editingWaybill, setEditingWaybill] = useState<Waybill | null>(null);
+
   const loadProposals = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchInvoices({
-        status: statusFilter === 'all' ? undefined : statusFilter,
-        limit: 100,
-      });
+      const [res, wbRes] = await Promise.all([
+        fetchInvoices({
+          status: statusFilter === 'all' || statusFilter === 'waybills' ? undefined : statusFilter,
+          limit: 100,
+        }),
+        fetchWaybills().catch(() => ({ data: [] as Waybill[] })),
+      ]);
       if (res && res.data) {
         setInvoices(res.data);
       }
+      setWaybills(wbRes?.data || []);
     } catch (err: any) {
       console.error('Failed to load proposals:', err);
       setError(err.message || 'Unable to retrieve sent proposals.');
@@ -132,6 +144,44 @@ export default function ProposalsHistoryPage({
 
     return { total, sent, draft, paid, totalValue };
   }, [invoices]);
+
+  const waybillsByInvoiceId = useMemo(() => {
+    const map: Record<string, Waybill[]> = {};
+    waybills.forEach((wb) => {
+      if (wb.delivery_status === 'cancelled') return;
+      if (wb.invoice_id) {
+        if (!map[wb.invoice_id]) map[wb.invoice_id] = [];
+        map[wb.invoice_id].push(wb);
+      }
+    });
+    return map;
+  }, [waybills]);
+
+  const filteredWaybills = useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
+    return waybills.filter((wb) => {
+      if (!q) return true;
+      return (
+        wb.waybill_number.toLowerCase().includes(q) ||
+        (wb.invoice_number || '').toLowerCase().includes(q) ||
+        (wb.company || '').toLowerCase().includes(q) ||
+        (wb.contact_name || '').toLowerCase().includes(q) ||
+        (wb.your_ref || '').toLowerCase().includes(q)
+      );
+    });
+  }, [waybills, searchTerm]);
+
+  const openIssueWaybill = (inv: Invoice) => {
+    setWaybillSourceProposal(inv);
+    setEditingWaybill(null);
+    setWaybillModalOpen(true);
+  };
+
+  const openEditWaybill = (wb: Waybill) => {
+    setWaybillSourceProposal(null);
+    setEditingWaybill(wb);
+    setWaybillModalOpen(true);
+  };
 
   // Source Type counts
   const sourceCounts = useMemo(() => {
@@ -522,6 +572,7 @@ For technical clarifications or mobilization dispatch:
               { id: 'draft', label: 'Drafts' },
               { id: 'paid', label: 'Paid / Won' },
               { id: 'cancelled', label: 'Cancelled' },
+              { id: 'waybills', label: `Waybills (${waybills.filter((w) => w.delivery_status !== 'cancelled').length})` },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -579,6 +630,80 @@ For technical clarifications or mobilization dispatch:
               Try Again
             </button>
           </div>
+        ) : statusFilter === 'waybills' ? (
+          filteredWaybills.length === 0 ? (
+            <div className="p-16 text-center text-secondary">
+              <span className="material-symbols-outlined text-4xl text-outline mb-2 block">local_shipping</span>
+              <p className="font-bold text-deep-charcoal">No Waybills Issued Yet</p>
+              <p className="text-xs mt-1">Open any Sent or Paid proposal and click <strong>Issue Waybill</strong>.</p>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="border-b border-outline-variant bg-surface-container-low/70 text-[10.5px] font-bold text-secondary uppercase tracking-wider">
+                    <th className="py-3 px-4">Waybill No.</th>
+                    <th className="py-3 px-4">Linked Proposal / Ref</th>
+                    <th className="py-3 px-4">Company &amp; Site</th>
+                    <th className="py-3 px-4 text-center">Items Delivered</th>
+                    <th className="py-3 px-4 text-center">Status</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-outline-variant/60">
+                  {filteredWaybills.map((wb) => (
+                    <tr
+                      key={wb.id}
+                      onClick={() => openEditWaybill(wb)}
+                      className="hover:bg-emerald-50/40 transition-colors cursor-pointer"
+                    >
+                      <td className="py-3.5 px-4 font-mono font-black text-emerald-800">
+                        <div>{wb.waybill_number}</div>
+                        <div className="text-[10px] font-sans text-secondary font-semibold">
+                          {new Date(wb.created_at).toLocaleDateString('en-GB')}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-mono font-bold text-deep-charcoal">{wb.invoice_number || 'Direct'}</div>
+                        {wb.your_ref && <div className="text-[10px] font-mono text-secondary">Ref: {wb.your_ref}</div>}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="font-bold text-deep-charcoal">{wb.company}</div>
+                        <div className="text-[11px] text-secondary truncate max-w-xs">{wb.delivery_address || wb.contact_name}</div>
+                      </td>
+                      <td className="py-3.5 px-4 text-center font-black text-deep-charcoal">
+                        {wb.total_qty_delivered}
+                      </td>
+                      <td className="py-3.5 px-4 text-center">
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase border bg-emerald-50 text-emerald-800 border-emerald-200">
+                          {wb.delivery_status.replace(/_/g, ' ')}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openWaybillPdf(wb.id, wb.waybill_number).catch((err) => alert(err.message))}
+                            className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700 cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <span className="material-symbols-outlined text-sm">picture_as_pdf</span>
+                            PDF
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditWaybill(wb)}
+                            className="px-2.5 py-1 rounded bg-surface-container hover:bg-surface-container-high text-deep-charcoal text-[11px] font-bold cursor-pointer"
+                          >
+                            Edit / Email
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )
         ) : filteredInvoices.length === 0 ? (
           <div className="py-16 text-center text-secondary">
             <span className="material-symbols-outlined text-4xl text-gray-300 mb-2">
@@ -617,11 +742,25 @@ For technical clarifications or mobilization dispatch:
                     >
                       {/* Doc No & Type */}
                       <td className="py-3.5 px-4 font-mono font-bold text-primary group-hover:underline">
-                        <div className="flex flex-col">
+                        <div className="flex flex-col items-start gap-1">
                           <span>{inv.invoice_number}</span>
                           <span className="text-[10px] font-sans font-bold text-secondary uppercase">
                             {inv.doc_type || 'Quotation'}
                           </span>
+                          {(waybillsByInvoiceId[inv.id] || []).map((wb) => (
+                            <button
+                              key={wb.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openEditWaybill(wb);
+                              }}
+                              className="text-[10px] font-mono font-black px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100 cursor-pointer"
+                              title="View / Print / Email Waybill"
+                            >
+                              {wb.waybill_number}
+                            </button>
+                          ))}
                         </div>
                       </td>
 
@@ -686,6 +825,16 @@ For technical clarifications or mobilization dispatch:
                     {/* Actions */}
                     <td className="py-3.5 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="flex items-center justify-end gap-1.5">
+                        {inv.status !== 'draft' && inv.status !== 'cancelled' && (
+                          <button
+                            onClick={() => openIssueWaybill(inv)}
+                            title="Issue Waybill for accepted proposal"
+                            className="px-2 py-1 bg-emerald-50 hover:bg-emerald-600 text-emerald-800 hover:text-white border border-emerald-300 rounded text-[11px] font-bold transition-colors flex items-center gap-1 cursor-pointer"
+                          >
+                            <span className="material-symbols-outlined text-sm">local_shipping</span>
+                            <span>Waybill</span>
+                          </button>
+                        )}
                         {/* Send / Resend Trigger */}
                         <button
                           onClick={() => {
@@ -920,6 +1069,17 @@ For technical clarifications or mobilization dispatch:
                   <span>Send via Email / WhatsApp</span>
                 </button>
 
+                {/* Issue Waybill (for Sent / Accepted proposals) */}
+                {selectedProposal.status !== 'draft' && selectedProposal.status !== 'cancelled' && (
+                  <button
+                    onClick={() => openIssueWaybill(selectedProposal)}
+                    className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-base">local_shipping</span>
+                    <span>Issue Waybill</span>
+                  </button>
+                )}
+
                 {/* Edit in Builder */}
                 {onEditInBuilder && (
                   <button
@@ -1111,6 +1271,19 @@ For technical clarifications or mobilization dispatch:
           </div>
         </div>
       )}
+      {/* ================= WAYBILL ISSUE / PREVIEW / DISPATCH MODAL ================= */}
+      <WaybillModal
+        isOpen={waybillModalOpen}
+        onClose={() => setWaybillModalOpen(false)}
+        sourceProposal={waybillSourceProposal}
+        existingWaybill={editingWaybill}
+        onSaved={(wb) => {
+          setWaybills((prev) => {
+            const exists = prev.some((x) => x.id === wb.id);
+            return exists ? prev.map((x) => (x.id === wb.id ? wb : x)) : [wb, ...prev];
+          });
+        }}
+      />
     </div>
   );
 }
